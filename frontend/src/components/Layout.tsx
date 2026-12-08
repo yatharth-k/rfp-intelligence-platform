@@ -34,7 +34,10 @@ export default function Layout() {
     <div className="layout">
       <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-header">
-          <h1>RFP Intelligence</h1>
+          <div className="sidebar-logo">
+            <LayoutDashboard size={20} />
+            <span className="sidebar-logo-text">RFP Intelligence</span>
+          </div>
           <button
             className="collapse-btn"
             onClick={() => setCollapsed(!collapsed)}
