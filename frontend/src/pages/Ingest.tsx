@@ -1,39 +1,122 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Upload, FileText, Loader2, AlertCircle, ArrowRight, FolderOpen } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { IngestFileRow, IngestFileItem, IngestFileStatus } from '../components/IngestFileRow';
 import { ingestDocuments, indexDocuments, uploadFiles, listBids } from '../api';
+import { useToast } from '../components/Toast';
 import type { Bid } from '../types';
+
+const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB per file
+const ACCEPTED_EXTENSIONS = ['.pdf', '.html', '.htm', '.txt'];
+
+// Honest pipeline stages that map to the real backend operations (upload → ingest → index).
+// Progress values reflect batch stage completion, not per-file telemetry, since the API
+// processes files as a batch and does not stream per-file progress.
+const PIPELINE_STAGES: { key: IngestFileStatus; label: string }[] = [
+  { key: 'uploaded', label: 'Uploaded' },
+  { key: 'parsing', label: 'Parsing' },
+  { key: 'chunking', label: 'Chunking' },
+  { key: 'embedding', label: 'Embedding' },
+  { key: 'indexed', label: 'Indexed' },
+];
+
+type PipelinePhase = 'idle' | 'uploading' | 'ingesting' | 'indexing' | 'done' | 'error';
 
 export default function Ingest() {
   const navigate = useNavigate();
+  const { addToast } = useToast();
   const [activeTab, setActiveTab] = useState<'upload' | 'folder'>('upload');
+  const [dragActive, setDragActive] = useState(false);
   const [bidId, setBidId] = useState('');
-  const [existingBids, setExistingBids] = useState<Bid[]>([]);
   const [folderPath, setFolderPath] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
-  const [ingesting, setIngesting] = useState(false);
-  const [indexing, setIndexing] = useState(false);
-  const [result, setResult] = useState<{ ok_count?: number; partial_count?: number; failed_count?: number; total_pages?: number; warnings?: string[]; index?: { chunks_added?: number }; files_parsed?: number } | null>(null);
+  const [existingBids, setExistingBids] = useState<Bid[]>([]);
+  const [files, setFiles] = useState<IngestFileItem[]>([]);
+  const [pipeline, setPipeline] = useState<PipelinePhase>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<
+    | {
+        ok_count?: number;
+        partial_count?: number;
+        failed_count?: number;
+        total_pages?: number;
+        warnings?: string[];
+        index?: { chunks_added?: number };
+        files_parsed?: number;
+      }
+    | null
+  >(null);
 
-  // Fetch existing bids on mount
+  // Fetch existing bids on mount (for the Bid ID datalist)
   useEffect(() => {
-    listBids().then((res) => setExistingBids(res.data.bids || [])).catch(console.error);
+    listBids()
+      .then((res) => setExistingBids(res.data.bids || []))
+      .catch(console.error);
   }, []);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newFiles = Array.from(e.target.files ?? []);
-    setFiles((prev) => [...prev, ...newFiles]);
-  };
+  // Validation -----------------------------------------------------------
+  const validateFile = useCallback(
+    (file: File): string | null => {
+      const ext = `.${file.name.split('.').pop()?.toLowerCase() ?? ''}`;
+      if (!ACCEPTED_EXTENSIONS.includes(ext)) {
+        return `Unsupported file type "${ext}". Allowed: ${ACCEPTED_EXTENSIONS.join(', ')}.`;
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        return `File too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Max 50 MB.`;
+      }
+      return null;
+    },
+    [],
+  );
 
-  const removeFile = (index: number) => {
+  const addFiles = useCallback(
+    (newFiles: File[]) => {
+      const errors: string[] = [];
+      const valid: IngestFileItem[] = [];
+      newFiles.forEach((file) => {
+        const err = validateFile(file);
+        if (err) {
+          errors.push(`“${file.name}”: ${err}`);
+        } else {
+          valid.push({ file, status: 'pending', progress: 0 });
+        }
+      });
+      setFiles((prev) => [...prev, ...valid]);
+      if (errors.length) {
+        setError(errors.join(' | '));
+        setTimeout(() => setError(null), 6000);
+      }
+    },
+    [validateFile],
+  );
+
+  const removeFile = useCallback((index: number) => {
     setFiles((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const clearFiles = useCallback(() => setFiles([]), []);
+
+  // Drag & drop ----------------------------------------------------------
+  const onDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragActive(true);
+  };
+  const onDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragActive(true);
+  };
+  const onDragLeave = () => setDragActive(false);
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragActive(false);
+    const dropped = Array.from(e.dataTransfer.files ?? []);
+    addFiles(dropped);
   };
 
-  const handleUploadAndIngest = async () => {
+  // Upload tab flow ------------------------------------------------------
+  const handleUploadAndIngest = useCallback(async () => {
     if (!bidId) {
       setError('Please enter a Bid ID');
       return;
@@ -43,31 +126,70 @@ export default function Ingest() {
       return;
     }
 
+    const invalid = files.find((f) => validateFile(f.file));
+    if (invalid) {
+      setError(`“${invalid.file.name}” failed validation.`);
+      return;
+    }
+
     setError(null);
     setResult(null);
-    setIngesting(true);
+    setPipeline('uploading');
+    setFiles(
+      files.map((f) => ({ ...f, status: 'uploading', progress: 20, error: undefined })),
+    );
 
     try {
-      // Upload files
-      await uploadFiles(bidId, files);
+      // 1. Upload files to data/<bidId>/
+      await uploadFiles(bidId, files.map((f) => f.file));
+      setFiles(
+        files.map((f) => ({ ...f, status: 'uploaded', progress: 50, error: undefined })),
+      );
 
-      // Ingest
+      // 2. Ingest (parse + chunk) from the bid folder
+      setPipeline('ingesting');
+      setFiles(
+        files.map((f) => ({ ...f, status: 'parsing', progress: 65, error: undefined })),
+      );
       const ingestRes = await ingestDocuments(bidId, `data/${bidId}`);
+      setFiles(
+        files.map((f) => ({ ...f, status: 'chunking', progress: 80, error: undefined })),
+      );
 
-      // Auto-index
-      setIndexing(true);
+      // 3. Index (embed + store) the chunks
+      setPipeline('indexing');
+      setFiles(
+        files.map((f) => ({ ...f, status: 'embedding', progress: 90, error: undefined })),
+      );
       const indexRes = await indexDocuments(bidId);
+      setFiles(
+        files.map((f) => ({ ...f, status: 'indexed', progress: 100, error: undefined })),
+      );
 
-      setResult({ ...ingestRes.data, index: { chunks_added: indexRes.data.chunks_added ?? 0 } });
-      setFiles([]);
-      setError(null);
+      setPipeline('done');
+      setResult({
+        ...ingestRes.data,
+        index: { chunks_added: indexRes.data.chunks_added ?? 0 },
+      });
+      addToast({
+        title: 'Ingestion complete',
+        description: `${resultFilesParsed(ingestRes.data)} files processed, ${indexRes.data.chunks_added ?? 0} chunks indexed for “${bidId}”`,
+        variant: 'success',
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIngesting(false);
-      setIndexing(false);
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      setPipeline('error');
+      setFiles(
+        files.map((f) =>
+          f.status === 'uploading' || f.status === 'uploaded'
+            ? { ...f, status: 'error', error: msg }
+            : f,
+        ),
+      );
+      addToast({ title: 'Ingestion failed', description: msg, variant: 'destructive' });
     }
-  };
+  }, [bidId, files, addToast, validateFile]);
 
   const handleFolderIngest = async () => {
     if (!bidId) {
@@ -81,29 +203,55 @@ export default function Ingest() {
 
     setError(null);
     setResult(null);
-    setIngesting(true);
+    setPipeline('ingesting');
 
     try {
       const ingestRes = await ingestDocuments(bidId, folderPath);
-
-      setIndexing(true);
+      setPipeline('indexing');
       const indexRes = await indexDocuments(bidId);
-
-      setResult({ ...ingestRes.data, index: { chunks_added: indexRes.data.chunks_added ?? 0 } });
-      setError(null);
+      setPipeline('done');
+      setResult({
+        ...ingestRes.data,
+        index: { chunks_added: indexRes.data.chunks_added ?? 0 },
+      });
+      addToast({
+        title: 'Ingestion complete',
+        description: `${resultFilesParsed(ingestRes.data)} files processed, ${indexRes.data.chunks_added ?? 0} chunks indexed`,
+        variant: 'success',
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIngesting(false);
-      setIndexing(false);
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      setPipeline('error');
+      addToast({ title: 'Ingestion failed', description: msg, variant: 'destructive' });
     }
+  };
+
+  const handleIndexOnly = () => {
+    if (!bidId) {
+      setError('Please enter a Bid ID');
+      return;
+    }
+    setPipeline('indexing');
+    indexDocuments(bidId)
+      .then((r) =>
+        setResult({ files_parsed: 0, index: { chunks_added: r.data.chunks_added ?? 0 } }),
+      )
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg);
+        setPipeline('error');
+        addToast({ title: 'Indexing failed', description: msg, variant: 'destructive' });
+      });
   };
 
   return (
     <div className="page">
       <div className="page-header">
         <h1>Ingest Documents</h1>
-        <p className="page-subtitle">Upload and index RFP documents for processing</p>
+        <p className="page-subtitle">
+          Upload RFP documents, then they are parsed, chunked, embedded and indexed for search.
+        </p>
       </div>
 
       <div className="tabs">
@@ -123,17 +271,18 @@ export default function Ingest() {
 
       <div className="ingest-form">
         <Card>
-          <CardHeader title={activeTab === 'upload' ? 'Upload & Ingest' : 'Ingest from Folder'} />
+          <CardHeader
+            title={activeTab === 'upload' ? 'Upload & Ingest' : 'Ingest from Folder'}
+          />
           <CardContent>
             <div className="form-grid">
               <Input
                 label="Bid ID"
                 value={bidId}
                 onChange={(e) => setBidId(e.target.value)}
-                placeholder={
-                  activeTab === 'upload' ? 'Enter new or existing Bid ID' : 'Select or enter Bid ID'
-                }
+                placeholder="Enter new or existing Bid ID"
                 list="bid-options"
+                error={pipeline === 'error' ? error ?? undefined : undefined}
               />
               <datalist id="bid-options">
                 {existingBids.map((b) => (
@@ -143,84 +292,175 @@ export default function Ingest() {
 
               {activeTab === 'upload' ? (
                 <>
-                  <div className="file-upload">
-                    <label className="file-dropzone">
-                      <input
-                        type="file"
-                        multiple
-                        accept=".pdf,.html,.htm,.txt"
-                        onChange={handleFileChange}
-                        disabled={ingesting}
-                        className="file-input"
-                      />
-                      <div className="dropzone-content">
-                        <Upload size={48} />
-                        <p>Drag & drop files here, or click to browse</p>
-                        <span className="file-types">PDF, HTML, TXT</span>
+                  <div
+                    className={`file-dropzone ${dragActive ? 'drag-over' : ''}`}
+                    onDragEnter={onDragEnter}
+                    onDragOver={onDragOver}
+                    onDragLeave={onDragLeave}
+                    onDrop={onDrop}
+                  >
+                    <input
+                      type="file"
+                      multiple
+                      accept={ACCEPTED_EXTENSIONS.join(',')}
+                      onChange={(e) => addFiles(Array.from(e.target.files ?? []))}
+                      disabled={pipeline !== 'idle'}
+                      className="file-input"
+                    />
+                    <div className="dropzone-content">
+                      <Upload size={48} />
+                      <p>
+                        {dragActive
+                          ? 'Drop files to upload'
+                          : 'Drag & drop files here, or click to browse'}
+                      </p>
+                      <span className="file-types">
+                        PDF, HTML, TXT • up to 50 MB each
+                      </span>
+                    </div>
+                  </div>
+
+                  {files.length > 0 && (
+                    <div className="file-list">
+                      <div className="file-list-header">
+                        <span style={{ fontWeight: 600, fontSize: '12px', color: 'var(--fg-muted)' }}>
+                          Files ({files.length})
+                        </span>
+                        {pipeline === 'idle' && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={clearFiles}
+                            disabled={pipeline !== 'idle'}
+                          >
+                            Clear all
+                          </Button>
+                        )}
                       </div>
-                    </label>
-                    {files.length > 0 && (
-                      <div className="file-list">
-                        {files.map((file, i) => (
-                          <div key={i} className="file-item">
-                            <FileText size={16} />
-                            <span>{file.name}</span>
-                            <span className="file-size">{(file.size / 1024).toFixed(1)} KB</span>
-                            <button className="remove-file" onClick={() => removeFile(i)}>
-                              ×
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                      {files.map((file, i) => (
+                        <IngestFileRow
+                          key={i}
+                          item={file}
+                          onRemove={() => removeFile(i)}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {error && (
+                    <div className="alert alert-error">
+                      <AlertCircle size={18} />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  <div className="form-actions">
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      onClick={handleIndexOnly}
+                      disabled={!bidId || pipeline !== 'idle'}
+                    >
+                      Index Only
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      loading={pipeline !== 'idle'}
+                      onClick={handleUploadAndIngest}
+                      disabled={pipeline !== 'idle'}
+                    >
+                      {pipeline === 'uploading' && <Loader2 size={18} />}
+                      {pipeline !== 'idle' && pipeline !== 'done' ? 'Processing…' : 'Ingest Documents'}
+                      {!pipeline && <ArrowRight size={18} />}
+                    </Button>
                   </div>
                 </>
               ) : (
-                <Input
-                  label="Folder Path"
-                  value={folderPath}
-                  onChange={(e) => setFolderPath(e.target.value)}
-                  placeholder="data/Bid1"
-                  helperText="Path relative to project root (e.g., data/Bid1)"
-                />
-              )}
+                <>
+                  <Input
+                    label="Folder Path"
+                    value={folderPath}
+                    onChange={(e) => setFolderPath(e.target.value)}
+                    placeholder="data/Bid1"
+                    helperText="Path relative to project root (e.g., data/Bid1)"
+                    error={pipeline === 'error' ? error ?? undefined : undefined}
+                  />
 
-              {error && (
-                <div className="alert alert-error">
-                  <AlertCircle size={18} />
-                  <span>{error}</span>
-                </div>
-              )}
+                  {error && (
+                    <div className="alert alert-error">
+                      <AlertCircle size={18} />
+                      <span>{error}</span>
+                    </div>
+                  )}
 
-              <div className="form-actions">
-                <Button
-                  variant="primary"
-                  size="lg"
-                  loading={ingesting || indexing}
-                  onClick={activeTab === 'upload' ? handleUploadAndIngest : handleFolderIngest}
-                  disabled={ingesting || indexing}
-                >
-                  {ingesting && <Loader2 size={18} />}
-                  {ingesting ? 'Processing...' : 'Ingest Documents'}
-                  {!ingesting && <ArrowRight size={18} />}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  loading={indexing}
-                  onClick={() =>
-                    indexDocuments(bidId).then((r) =>
-                      setResult({ files_parsed: 0, index: { chunks_added: r.data.chunks_added ?? 0 } }),
-                    )
-                  }
-                  disabled={!bidId || indexing}
-                >
-                  Index Only
-                </Button>
-              </div>
+                  <div className="form-actions">
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      onClick={handleIndexOnly}
+                      disabled={!bidId || pipeline !== 'idle'}
+                    >
+                      Index Only
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      loading={pipeline !== 'idle'}
+                      onClick={handleFolderIngest}
+                      disabled={pipeline !== 'idle'}
+                    >
+                      {pipeline !== 'idle' ? 'Processing…' : 'Ingest Documents'}
+                      {!pipeline && <ArrowRight size={18} />}
+                    </Button>
+                  </div>
+                </>
+              )}
             </div>
           </CardContent>
         </Card>
+
+        {/* Pipeline status strip (shown once work begins) */}
+        {pipeline !== 'idle' && (
+          <Card className="pipeline-card">
+            <CardHeader title="Pipeline status" subtitle="Uploaded → Parsing → Chunking → Embedding → Indexed" />
+            <CardContent>
+              <div className="pipeline-status">
+                {PIPELINE_STAGES.map((stage) => {
+                  const current =
+                    stage.key ===
+                    (pipeline === 'ingesting'
+                      ? 'parsing'
+                      : pipeline === 'indexing'
+                      ? 'embedding'
+                      : pipeline === 'done'
+                      ? 'indexed'
+                      : pipeline === 'uploading'
+                      ? 'uploaded'
+                      : 'pending');
+                  const done = pipeline === 'done' || stage.key === 'uploaded';
+                  return (
+                    <div
+                      key={stage.key}
+                      className={`pipeline-step ${done ? 'pipeline-step-done' : ''} ${current ? 'pipeline-step-current' : 'pipeline-step-pending'}`}
+                    >
+                      <div className="pipeline-step-icon">
+                        {done ? '✓' : current ? <Loader2 size={14} className="spin" /> : '○'}
+                      </div>
+                      <span className="pipeline-step-label">{stage.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              {pipeline === 'error' && (
+                <div className="alert alert-error mt-2">
+                  <AlertCircle size={16} />
+                  <span>{error}</span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
 
         {result && (
           <Card className="result-card">
@@ -258,7 +498,7 @@ export default function Ingest() {
                       <li key={i}>{w}</li>
                     ))}
                     {result.warnings.length > 10 && (
-                      <li>... and {result.warnings.length - 10} more</li>
+                      <li>… and {result.warnings.length - 10} more</li>
                     )}
                   </ul>
                 </div>
@@ -286,4 +526,8 @@ export default function Ingest() {
       </div>
     </div>
   );
+}
+
+function resultFilesParsed(data: { files_parsed?: number } | null | undefined): number {
+  return data?.files_parsed ?? 0;
 }
