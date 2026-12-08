@@ -66,6 +66,7 @@ export default function Layout() {
           <span className="version">v1.0.0</span>
         </div>
       </aside>
+      {!collapsed && <div className="sidebar-backdrop" onClick={() => setCollapsed(true)} />}
       <main className="main-content">
         <Outlet />
       </main>
