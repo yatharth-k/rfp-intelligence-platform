@@ -4,6 +4,7 @@ import { Search as SearchIcon, Loader2, Copy } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input, Select } from '../components/Input';
+import { PageHeader } from '../components/PageHeader';
 import { searchDocuments, listBids, isRequestCancelled } from '../api';
 import type { Bid, SearchResult } from '../types';
 
@@ -105,12 +106,10 @@ export default function Search() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <h1>Search Documents</h1>
-        <p className="page-subtitle">
-          Search across indexed RFP documents using keyword or semantic search
-        </p>
-      </div>
+      <PageHeader
+        title="Search Documents"
+        subtitle="Search across indexed RFP documents using keyword or semantic search"
+      />
 
       <Card>
         <CardContent style={{ padding: 0 }}>

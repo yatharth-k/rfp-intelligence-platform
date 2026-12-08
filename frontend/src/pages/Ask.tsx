@@ -4,6 +4,7 @@ import { HelpCircle, Loader2, Copy, Sparkles, AlertCircle } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input, Select, Textarea } from '../components/Input';
+import { PageHeader } from '../components/PageHeader';
 import { askQuestion, listBids } from '../api';
 import type { AskResponse, Bid } from '../types';
 
@@ -105,10 +106,10 @@ export default function Ask() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <h1>Ask Questions</h1>
-        <p className="page-subtitle">Query your RFP documents using natural language</p>
-      </div>
+      <PageHeader
+        title="Ask Questions"
+        subtitle="Query your RFP documents using natural language"
+      />
 
       <div className="ask-layout">
         <Card>

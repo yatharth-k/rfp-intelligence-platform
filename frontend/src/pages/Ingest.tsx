@@ -5,6 +5,7 @@ import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { IngestFileRow, IngestFileItem, IngestFileStatus } from '../components/IngestFileRow';
+import { PageHeader } from '../components/PageHeader';
 import { ingestDocuments, indexDocuments, uploadFiles, listBids } from '../api';
 import { useToast } from '../components/Toast';
 import type { Bid } from '../types';
@@ -247,12 +248,10 @@ export default function Ingest() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <h1>Ingest Documents</h1>
-        <p className="page-subtitle">
-          Upload RFP documents, then they are parsed, chunked, embedded and indexed for search.
-        </p>
-      </div>
+      <PageHeader
+        title="Ingest Documents"
+        subtitle="Upload RFP documents, then they are parsed, chunked, embedded and indexed for search."
+      />
 
       <div className="tabs">
         <button

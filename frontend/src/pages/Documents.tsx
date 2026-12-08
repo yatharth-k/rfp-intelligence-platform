@@ -4,6 +4,7 @@ import { FileText, Search, ChevronRight, ChevronDown, Copy, Layers, CheckCircle 
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Select } from '../components/Input';
+import { PageHeader } from '../components/PageHeader';
 import { listBids, listDocuments, getDocumentChunks } from '../api';
 import type { Bid, Document, Chunk } from '../types';
 
@@ -102,10 +103,10 @@ export default function Documents() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <h1>Documents</h1>
-        <p className="page-subtitle">Browse and inspect indexed documents and chunks</p>
-      </div>
+      <PageHeader
+        title="Documents"
+        subtitle="Browse and inspect indexed documents and chunks"
+      />
 
       <div className="documents-layout">
         <Card className="bid-selector-card">

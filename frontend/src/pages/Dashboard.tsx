@@ -14,6 +14,7 @@ import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Table } from '../components/Table';
+import { PageHeader } from '../components/PageHeader';
 import { StatusBadge, type StatusVariant } from '../components/StatusBadge';
 import { listBids, ingestDocuments, indexDocuments } from '../api';
 import { useToast } from '../components/Toast';
@@ -150,10 +151,10 @@ export default function Dashboard() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <h1>Dashboard</h1>
-        <p className="page-subtitle">Overview of your RFP bids and indexing status.</p>
-      </div>
+      <PageHeader
+        title="Dashboard"
+        subtitle="Overview of your RFP bids and indexing status."
+      />
 
       {error && (
         <div className="alert alert-error">

@@ -4,6 +4,7 @@ import { Database, Loader2, AlertCircle, Search, ChevronDown, ChevronUp, Copy } 
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Select } from '../components/Input';
+import { PageHeader } from '../components/PageHeader';
 import { extractFields, listBids } from '../api';
 import type { Bid, ExtractionResponse } from '../types';
 
@@ -100,10 +101,10 @@ export default function Extraction() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <h1>Field Extraction</h1>
-        <p className="page-subtitle">Extract structured fields from RFP documents</p>
-      </div>
+      <PageHeader
+        title="Field Extraction"
+        subtitle="Extract structured fields from RFP documents"
+      />
 
       <Card className="bid-selector-card">
         <CardHeader title="Select Bid" />
