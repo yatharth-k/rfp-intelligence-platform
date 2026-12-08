@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 
-export type StatusVariant = 'indexed' | 'pending' | 'indexing' | 'failed' | 'not_indexed';
+export type StatusVariant = 'indexed' | 'pending' | 'indexing' | 'failed' | 'not_indexed' | 'processing' | 'partial';
 
 export interface StatusBadgeProps {
   variant: StatusVariant;
@@ -11,13 +11,15 @@ export interface StatusBadgeProps {
 
 const VARIANT: Record<
   StatusVariant,
-  { label: string; tone: 'success' | 'muted' | 'warning' | 'danger' }
+  { label: string; tone: 'success' | 'muted' | 'warning' | 'danger' | 'info' }
 > = {
   indexed: { label: 'Indexed', tone: 'success' },
   pending: { label: 'Not indexed', tone: 'muted' },
   indexing: { label: 'Indexing', tone: 'warning' },
   failed: { label: 'Failed', tone: 'danger' },
   not_indexed: { label: 'Not indexed', tone: 'muted' },
+  processing: { label: 'Processing', tone: 'info' },
+  partial: { label: 'Partial', tone: 'warning' },
 };
 
 export function StatusBadge({ variant, error, size = 'md' }: StatusBadgeProps) {

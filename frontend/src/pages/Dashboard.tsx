@@ -1,11 +1,20 @@
 import { ComponentType, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileText, Database, Search, HelpCircle, AlertCircle, Plus, LayoutList } from 'lucide-react';
+import {
+  FileText,
+  Database,
+  Search,
+  AlertCircle,
+  Plus,
+  LayoutList,
+  AlertTriangle,
+  LayoutDashboard,
+} from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Table } from '../components/Table';
-import { StatusBadge } from '../components/StatusBadge';
+import { StatusBadge, type StatusVariant } from '../components/StatusBadge';
 import { listBids, ingestDocuments, indexDocuments } from '../api';
 import { useToast } from '../components/Toast';
 import type { Bid } from '../types';
@@ -15,7 +24,7 @@ interface StatCard {
   value: number;
   context?: string;
   icon: ComponentType;
-  color: string;
+  color: 'accent' | 'success' | 'warning' | 'danger';
   href?: string;
 }
 
@@ -76,26 +85,31 @@ export default function Dashboard() {
   const cancelReIndex = () => setConfirmingBid(null);
 
   const statCards: StatCard[] = [
-    { label: 'Total Bids', value: bids.length, icon: FileText, color: 'var(--accent)' },
     {
-      label: 'Indexed',
+      label: 'Total Bids',
+      value: bids.length,
+      icon: LayoutDashboard,
+      color: 'accent',
+    },
+    {
+      label: 'Indexed Bids',
       value: bids.filter((b) => (b.n_chunks ?? 0) > 0).length,
       context: `of ${bids.length} bid${bids.length !== 1 ? 's' : ''}`,
       icon: Database,
-      color: 'var(--success)',
+      color: 'success',
       href: '/documents',
     },
     {
       label: 'Total Chunks',
       value: bids.reduce((sum, b) => sum + (b.n_chunks ?? 0), 0),
       icon: Search,
-      color: 'var(--warning)',
+      color: 'warning',
     },
     {
       label: 'Total Files',
       value: bids.reduce((sum, b) => sum + (b.n_files ?? 0), 0),
-      icon: HelpCircle,
-      color: 'var(--danger)',
+      icon: FileText,
+      color: 'danger',
     },
   ];
 
@@ -108,13 +122,28 @@ export default function Dashboard() {
     b.bid_id.toLowerCase().includes(tableFilter.toLowerCase()),
   );
 
+  const statusVariant = (status: string | null | undefined): StatusVariant => {
+    switch (status) {
+      case 'indexed':
+        return 'indexed';
+      case 'processing':
+        return 'processing';
+      case 'failed':
+        return 'failed';
+      case 'partial':
+        return 'partial';
+      default:
+        return 'not_indexed';
+    }
+  };
+
   if (loading) {
     return (
       <div className="page">
         <div className="page-header">
           <h1>Dashboard</h1>
         </div>
-        <div className="loading">Loading...</div>
+        <div className="loading">Loading bids…</div>
       </div>
     );
   }
@@ -123,7 +152,7 @@ export default function Dashboard() {
     <div className="page">
       <div className="page-header">
         <h1>Dashboard</h1>
-        <p className="page-subtitle">Overview of your RFP bids and indexing status</p>
+        <p className="page-subtitle">Overview of your RFP bids and indexing status.</p>
       </div>
 
       {error && (
@@ -137,77 +166,72 @@ export default function Dashboard() {
       )}
 
       {anomalies.length > 0 && (
-        <Card className="anomaly-card">
-          <CardHeader
-            title="Indexing anomalies detected"
-            subtitle="Some bids have files but fewer chunks than expected — re-index them"
-          />
-          <CardContent>
-            <div className="anomaly-list">
+        <div className="anomaly-alert">
+          <AlertTriangle size={20} />
+          <div className="anomaly-alert-body">
+            <div className="anomaly-alert-title">Indexing anomalies detected</div>
+            <div className="anomaly-alert-desc">
+              Some bids have files but fewer chunks than expected — re-index them to complete indexing.
+            </div>
+            <div className="anomaly-alert-bids">
               {anomalies.map((b) => (
-                <div key={b.bid_id} className="anomaly-row">
-                  <span className="anomaly-bid">{b.bid_id}</span>
-                  <span className="anomaly-meta">
-                    {b.n_files} files • {b.n_chunks} chunks
-                  </span>
-                  <span className="anomaly-hint">
-                    Fewer chunks than files — may be partially indexed
-                  </span>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={indexing[b.bid_id] === 'indexing'}
-                    onClick={() => handleReIndex(b.bid_id)}
-                  >
-                    Re-index
-                  </Button>
-                </div>
+                <span key={b.bid_id} className="anomaly-alert-bid">
+                  {b.bid_id}
+                  <span className="anomaly-alert-counts">({b.n_files} files • {b.n_chunks} chunks)</span>
+                </span>
               ))}
             </div>
-          </CardContent>
-        </Card>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={indexing[anomalies[0].bid_id] === 'indexing'}
+            onClick={() => handleReIndex(anomalies[0].bid_id)}
+          >
+            {indexing[anomalies[0].bid_id] === 'indexing' ? 'Re-indexing…' : 'Re-index'}
+          </Button>
+        </div>
       )}
 
       <div className="stats-grid">
         {statCards.map((stat, i) => (
           <Card
             key={i}
-            className="stat-card"
-            onClick={
-              stat.href ? () => navigate(stat.href as string) : undefined
-            }
+            className="metric-card"
+            onClick={stat.href ? () => navigate(stat.href as string) : undefined}
             style={{ cursor: stat.href ? 'pointer' : 'default' }}
           >
-            <CardContent style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-              <div className="stat-icon" style={{ color: stat.color }}>
-                {(() => {
-                  const Icon = stat.icon as ComponentType<{ size?: number }>;
-                  return <Icon size={24} />;
-                })()}
-              </div>
-              <div>
-                <p className="stat-value">{stat.value}</p>
-                <p className="stat-label">
-                  {stat.label}{stat.context && <span className="stat-context">{stat.context}</span>}
-                </p>
+            <CardContent className="metric-card-content">
+              <div className="metric-card-row">
+                <div className="metric-info">
+                  <p className="metric-label">{stat.label}</p>
+                  <p className="metric-value">{stat.value}</p>
+                  {stat.context && <span className="metric-context">{stat.context}</span>}
+                </div>
+                <div className={`metric-icon metric-icon-${stat.color}`}>
+                  {(() => {
+                    const Icon = stat.icon as ComponentType<{ size?: number }>;
+                    return <Icon size={20} />;
+                  })()}
+                </div>
               </div>
             </CardContent>
           </Card>
         ))}
       </div>
 
-      <Card>
+      <Card className="quick-actions-card">
         <CardHeader title="Quick actions" />
         <CardContent>
           <div className="quick-actions">
             <Button variant="primary" size="sm" onClick={() => navigate('/ingest')}>
-              <Plus size={16} /> Upload new bid
+              <Plus size={16} /> Upload New Bid
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/ask')}>
-              <Search size={16} /> Ask a question
+            <Button variant="secondary" size="sm" onClick={() => navigate('/ask')}>
+              <Search size={16} /> Ask a Question
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => navigate('/search')}>
-              <LayoutList size={16} /> Browse documents
+            <Button variant="secondary" size="sm" onClick={() => navigate('/search')}>
+              <LayoutList size={16} /> Browse Documents
             </Button>
           </div>
         </CardContent>
@@ -220,8 +244,9 @@ export default function Dashboard() {
         />
         <CardContent>
           <div className="table-toolbar">
+            <Search size={16} className="toolbar-search-icon" />
             <Input
-              placeholder="Filter bids…"
+              placeholder="Search bids…"
               value={tableFilter}
               onChange={(e) => setTableFilter(e.target.value)}
               className="table-filter"
@@ -239,7 +264,7 @@ export default function Dashboard() {
                 align: 'center',
                 render: (val) => (
                   <StatusBadge
-                    variant={(val as string) === 'indexed' ? 'indexed' : 'not_indexed'}
+                    variant={statusVariant(val as string | null | undefined)}
                     size="sm"
                   />
                 ),
@@ -262,7 +287,7 @@ export default function Dashboard() {
                         View
                       </Button>
                       <Button
-                        variant="primary"
+                        variant="outline"
                         size="sm"
                         loading={isIndexing}
                         disabled={isIndexing || confirmingBid !== null}
