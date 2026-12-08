@@ -10,7 +10,9 @@
   color: var(--fg);
 }
 
-.input, .select, .textarea {
+.input,
+.select,
+.textarea {
   background: var(--input-bg);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -22,7 +24,8 @@
   box-sizing: border-box;
 }
 
-.input, .select {
+.input,
+.select {
   height: 40px;
   padding: 0 12px;
 }
@@ -33,7 +36,9 @@
   min-height: 100px;
 }
 
-.input:focus, .select:focus, .textarea:focus {
+.input:focus,
+.select:focus,
+.textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);

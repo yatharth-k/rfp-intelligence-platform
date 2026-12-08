@@ -1,5 +1,5 @@
-import React from 'react';
-import { Outlet, NavLink, useLocation } from 'react-router-dom';
+import { ComponentType, useState } from 'react';
+import { Outlet, NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   Upload,
@@ -12,7 +12,13 @@ import {
 } from 'lucide-react';
 import './Layout.css';
 
-const navItems = [
+interface NavItem {
+  path: string;
+  label: string;
+  icon: ComponentType;
+}
+
+const navItems: NavItem[] = [
   { path: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { path: 'ingest', label: 'Ingest', icon: Upload },
   { path: 'search', label: 'Search', icon: Search },
@@ -22,13 +28,13 @@ const navItems = [
 ];
 
 export default function Layout() {
-  const [collapsed, setCollapsed] = React.useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   return (
     <div className="layout">
       <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-header">
-          <h1 className={collapsed ? 'hidden' : ''}>RFP Intelligence</h1>
+          <h1>RFP Intelligence</h1>
           <button
             className="collapse-btn"
             onClick={() => setCollapsed(!collapsed)}
@@ -39,7 +45,7 @@ export default function Layout() {
         </div>
         <nav className="sidebar-nav">
           {navItems.map((item) => {
-            const Icon = item.icon;
+            const Icon = item.icon as ComponentType<{ size?: number }>;
             return (
               <NavLink
                 key={item.path}

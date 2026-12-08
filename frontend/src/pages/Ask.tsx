@@ -1,58 +1,52 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import {
-  HelpCircle,
-  Loader2,
-  Copy,
-  MessageSquare,
-  Sparkles,
-  AlertCircle,
-  ChevronDown,
-  ChevronUp,
-} from 'lucide-react';
+import { HelpCircle, Loader2, Copy, Sparkles, AlertCircle } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input, Select, Textarea } from '../components/Input';
 import { askQuestion, listBids } from '../api';
+import type { AskResponse, Bid } from '../types';
 
 const SEARCH_MODES = [
   { value: 'dense', label: 'Semantic' },
   { value: 'bm25', label: 'Keyword' },
   { value: 'hybrid', label: 'Hybrid' },
   { value: 'hybrid_rerank', label: 'Hybrid + Rerank' },
-];
+] as const;
 
 const SUGGESTED_QUESTIONS = [
-  "What is the bid submission deadline?",
-  "What are the bid bond requirements?",
-  "What changed in the addendum?",
-  "What are the evaluation criteria?",
-  "What is the contract duration?",
-  "What are the insurance requirements?",
-  "What is the delivery schedule?",
-  "What are the payment terms?",
+  'What is the bid submission deadline?',
+  'What are the bid bond requirements?',
+  'What changed in the addendum?',
+  'What are the evaluation criteria?',
+  'What is the contract duration?',
+  'What are the insurance requirements?',
+  'What is the delivery schedule?',
+  'What are the payment terms?',
 ];
 
 export default function Ask() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   const [bidId, setBidId] = useState(searchParams.get('bid') || '');
   const [question, setQuestion] = useState('');
   const [mode, setMode] = useState(searchParams.get('mode') || 'hybrid_rerank');
-  const [topK, setTopK] = useState(parseInt(searchParams.get('top_k')) || 5);
+  const [topK, setTopK] = useState(parseInt(searchParams.get('top_k') || '5', 10));
 
-  const [bids, setBids] = useState([]);
-  const [answer, setAnswer] = useState(null);
+  const [bids, setBids] = useState<Bid[]>([]);
+  const [answer, setAnswer] = useState<AskResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(true);
 
   useEffect(() => {
     let mounted = true;
-    listBids().then(res => {
+    listBids().then((res) => {
       if (mounted) setBids(res.data.bids || []);
     }).catch(console.error);
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -60,10 +54,16 @@ export default function Ask() {
     if (bid) setBidId(bid);
   }, [searchParams.get('bid')]);
 
-  const handleAsk = async (e) => {
+  const handleAsk = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bidId) { setError('Please select a bid'); return; }
-    if (!question.trim()) { setError('Please enter a question'); return; }
+    if (!bidId) {
+      setError('Please select a bid');
+      return;
+    }
+    if (!question.trim()) {
+      setError('Please enter a question');
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -74,20 +74,14 @@ export default function Ask() {
       const res = await askQuestion(bidId, question, topK, mode);
       setAnswer(res.data);
     } catch (err) {
-      setError(err.message);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
   };
 
-  const selectSuggestion = (q) => {
+  const selectSuggestion = (q: string) => {
     setQuestion(q);
-  };
-
-  const copyAnswer = () => {
-    if (answer) {
-      navigator.clipboard.writeText(answer.answer);
-    }
   };
 
   if (bids.length === 0) {
@@ -100,7 +94,9 @@ export default function Ask() {
           <CardContent className="empty-state">
             <HelpCircle size={48} />
             <p>No bids indexed yet</p>
-            <p className="hint">Go to <strong>Ingest</strong> to upload and index documents first</p>
+            <p className="hint">
+              Go to <strong>Ingest</strong> to upload and index documents first
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -123,7 +119,7 @@ export default function Ask() {
                 label="Select Bid"
                 value={bidId}
                 onChange={(e) => setBidId(e.target.value)}
-                options={bids.map(b => ({ value: b.bid_id, label: `${b.bid_id} (${b.n_chunks} chunks)` }))}
+                options={bids.map((b) => ({ value: b.bid_id, label: `${b.bid_id} (${b.n_chunks ?? 0} chunks)` }))}
                 placeholder="Choose a bid to query"
               />
 
@@ -141,7 +137,7 @@ export default function Ask() {
                 <div className="suggestions">
                   <p className="suggestions-label">Suggested questions:</p>
                   <div className="suggestion-chips">
-                    {SUGGESTED_QUESTIONS.map(q => (
+                    {SUGGESTED_QUESTIONS.map((q) => (
                       <button
                         key={q}
                         type="button"
@@ -160,13 +156,15 @@ export default function Ask() {
                   label="Search Mode"
                   value={mode}
                   onChange={(e) => setMode(e.target.value)}
-                  options={SEARCH_MODES}
+                  options={SEARCH_MODES.map((m) => ({ value: m.value, label: m.label }))}
                 />
                 <Input
                   type="number"
                   label="Top K Results"
                   value={topK}
-                  onChange={(e) => setTopK(Math.max(1, Math.min(20, parseInt(e.target.value) || 5)))}
+                  onChange={(e) =>
+                    setTopK(Math.max(1, Math.min(20, parseInt(e.target.value || '5', 10))))
+                  }
                   min={1}
                   max={20}
                 />
@@ -195,7 +193,11 @@ export default function Ask() {
                   type="button"
                   variant="ghost"
                   size="lg"
-                  onClick={() => { setQuestion(''); setAnswer(null); setShowSuggestions(true); }}
+                  onClick={() => {
+                    setQuestion('');
+                    setAnswer(null);
+                    setShowSuggestions(true);
+                  }}
                 >
                   Clear
                 </Button>
@@ -217,10 +219,7 @@ export default function Ask() {
 
               <div className="answer-meta">
                 <div className="confidence-bar">
-                  <div
-                    className="confidence-fill"
-                    style={{ width: `${answer.confidence * 100}%` }}
-                  />
+                  <div className="confidence-fill" style={{ width: `${answer.confidence * 100}%` }} />
                 </div>
                 <span className="confidence-label">
                   {answer.confidence > 0.8 ? 'High' : answer.confidence > 0.5 ? 'Medium' : 'Low'} confidence

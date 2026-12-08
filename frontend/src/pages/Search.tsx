@@ -1,53 +1,47 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import {
-  Search as SearchIcon,
-  Filter,
-  ChevronDown,
-  FileText,
-  Loader2,
-  Copy,
-  Check,
-  ExternalLink,
-} from 'lucide-react';
+import { Search as SearchIcon, Loader2, Copy } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input, Select } from '../components/Input';
-import { searchDocuments, listBids } from '../api';
+import { searchDocuments, listBids, isRequestCancelled } from '../api';
+import type { Bid, SearchResult } from '../types';
 
 const SEARCH_MODES = [
   { value: 'dense', label: 'Semantic' },
   { value: 'bm25', label: 'Keyword' },
   { value: 'hybrid', label: 'Hybrid' },
   { value: 'hybrid_rerank', label: 'Hybrid + Rerank' },
-];
+] as const;
 
 export default function Search() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [query, setQuery] = useState(searchParams.get('q') || '');
-  const [selectedBids, setSelectedBids] = useState(
-    searchParams.get('bid') ? [searchParams.get('bid')] : []
+  const [selectedBids, setSelectedBids] = useState<string[]>(
+    searchParams.get('bid') ? [searchParams.get('bid') as string] : [],
   );
   const [mode, setMode] = useState(searchParams.get('mode') || 'hybrid_rerank');
-  const [topK, setTopK] = useState(parseInt(searchParams.get('top_k')) || 10);
+  const [topK, setTopK] = useState(parseInt(searchParams.get('top_k') || '10', 10));
 
-  const [bids, setBids] = useState([]);
-  const [results, setResults] = useState([]);
+  const [bids, setBids] = useState<Bid[]>([]);
+  const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [totalCount, setTotalCount] = useState(0);
   const [degraded, setDegraded] = useState(false);
 
-  const abortControllerRef = useRef(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
 
   useEffect(() => {
     let mounted = true;
-    listBids().then(res => {
+    listBids().then((res) => {
       if (mounted) setBids(res.data.bids || []);
     }).catch(console.error);
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const performSearch = useCallback(async () => {
@@ -75,9 +69,9 @@ export default function Search() {
       setTotalCount(res.data.total_count || 0);
       setDegraded(res.data.degraded || false);
     } catch (err) {
-      if (err.name === 'AbortError' || err.code === 'ERR_CANCELED') return;
+      if (isRequestCancelled(err)) return;
       if (thisRequestId !== requestIdRef.current) return;
-      setError(err.message);
+      setError(err instanceof Error ? err.message : String(err));
       setResults([]);
     } finally {
       if (thisRequestId === requestIdRef.current) {
@@ -95,7 +89,7 @@ export default function Search() {
     }
   }, [performSearch]);
 
-  const handleSearch = (e) => {
+  const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const params = new URLSearchParams();
     if (query) params.set('q', query);
@@ -105,7 +99,7 @@ export default function Search() {
     setSearchParams(params);
   };
 
-  const copyToClipboard = (text) => {
+  const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
   };
 
@@ -113,7 +107,9 @@ export default function Search() {
     <div className="page">
       <div className="page-header">
         <h1>Search Documents</h1>
-        <p className="page-subtitle">Search across indexed RFP documents using keyword or semantic search</p>
+        <p className="page-subtitle">
+          Search across indexed RFP documents using keyword or semantic search
+        </p>
       </div>
 
       <Card>
@@ -126,7 +122,13 @@ export default function Search() {
                 onChange={(e) => setQuery(e.target.value)}
                 className="search-input"
               />
-              <Button type="submit" variant="primary" size="lg" loading={loading} disabled={loading || !query.trim()}>
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                loading={loading}
+                disabled={loading || !query.trim()}
+              >
                 <SearchIcon size={20} />
               </Button>
             </div>
@@ -135,14 +137,16 @@ export default function Search() {
               <div className="option-group">
                 <label>Search in:</label>
                 <div className="bid-selector">
-                  {bids.map(bid => (
+                  {bids.map((bid) => (
                     <label key={bid.bid_id} className="bid-chip">
                       <input
                         type="checkbox"
                         checked={selectedBids.includes(bid.bid_id)}
-                        onChange={(e) => setSelectedBids(prev =>
-                          e.target.checked ? [...prev, bid.bid_id] : prev.filter(b => b !== bid.bid_id)
-                        )}
+                        onChange={(e) =>
+                          setSelectedBids((prev) =>
+                            e.target.checked ? [...prev, bid.bid_id] : prev.filter((b) => b !== bid.bid_id),
+                          )
+                        }
                       />
                       <span>{bid.bid_id}</span>
                       <span className="chip-meta">{bid.n_chunks} chunks</span>
@@ -160,7 +164,7 @@ export default function Search() {
                   label="Mode"
                   value={mode}
                   onChange={(e) => setMode(e.target.value)}
-                  options={SEARCH_MODES}
+                  options={SEARCH_MODES.map((m) => ({ value: m.value, label: m.label }))}
                   disabled={loading}
                 />
               </div>
@@ -170,7 +174,9 @@ export default function Search() {
                   type="number"
                   label="Top K"
                   value={topK}
-                  onChange={(e) => setTopK(Math.max(1, Math.min(50, parseInt(e.target.value) || 10)))}
+                  onChange={(e) =>
+                    setTopK(Math.max(1, Math.min(50, parseInt(e.target.value || '10', 10))))
+                  }
                   min={1}
                   max={50}
                   disabled={loading}
@@ -184,18 +190,16 @@ export default function Search() {
       {error && (
         <div className="alert alert-error">
           <span>{error}</span>
-          <Button variant="ghost" size="sm" onClick={performSearch}>Retry</Button>
+          <Button variant="ghost" size="sm" onClick={performSearch}>
+            Retry
+          </Button>
         </div>
       )}
 
       {(degraded || loading) && (
         <div className="alert alert-warning">
           {loading && <Loader2 size={16} className="spin" />}
-          {degraded && (
-            <>
-              <span>Search running in degraded mode</span>
-            </>
-          )}
+          {degraded && <span>Search running in degraded mode</span>}
           {loading && <span>Searching...</span>}
         </div>
       )}
@@ -203,7 +207,11 @@ export default function Search() {
       <Card>
         <CardHeader
           title="Search Results"
-          subtitle={totalCount > 0 ? `${totalCount} result${totalCount !== 1 ? 's' : ''} found` : 'Enter a query to search'}
+          subtitle={
+            totalCount > 0
+              ? `${totalCount} result${totalCount !== 1 ? 's' : ''} found`
+              : 'Enter a query to search'
+          }
         />
         <CardContent>
           {results.length === 0 && !loading && query.trim() && (
@@ -216,7 +224,7 @@ export default function Search() {
 
           {results.length > 0 && (
             <div className="results-list">
-              {results.map((result, index) => (
+              {results.map((result) => (
                 <div key={result.chunk_id} className="result-item">
                   <div className="result-header">
                     <span className="result-rank">#{result.rank}</span>
@@ -226,19 +234,13 @@ export default function Search() {
                       {result.section && ` • ${result.section}`}
                     </span>
                   </div>
-                  <div className="result-text">
-                    {result.text}
-                  </div>
+                  <div className="result-text">{result.text}</div>
                   <div className="result-footer">
                     <span className="result-kind">{result.kind}</span>
-                    {result.score !== undefined && (
+                    {result.score !== null && result.score !== undefined && (
                       <span className="result-score">Score: {result.score.toFixed(3)}</span>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => copyToClipboard(result.text)}
-                    >
+                    <Button variant="ghost" size="sm" onClick={() => copyToClipboard(result.text)}>
                       <Copy size={14} />
                     </Button>
                   </div>

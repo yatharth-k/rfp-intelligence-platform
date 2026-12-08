@@ -1,5 +1,11 @@
 import React from 'react';
 
+export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
+  label?: string;
+  error?: string;
+  helperText?: string;
+}
+
 export function Input({
   label,
   error,
@@ -7,7 +13,7 @@ export function Input({
   className = '',
   id,
   ...props
-}) {
+}: InputProps) {
   const inputId = id || React.useId();
   const errorId = error ? `${inputId}-error` : undefined;
   const helperId = helperText ? `${inputId}-helper` : undefined;
@@ -20,7 +26,7 @@ export function Input({
       <input
         id={inputId}
         className={`input ${error ? 'input-error' : ''}`}
-        aria-invalid={error ? 'true' : 'false'}
+        aria-invalid={error ? true : false}
         aria-describedby={describedBy}
         {...props}
       />
@@ -28,6 +34,14 @@ export function Input({
       {helperText && !error && <span id={helperId} className="input-helper-text">{helperText}</span>}
     </div>
   );
+}
+
+export interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
+  label?: string;
+  options: { value: string; label: string }[];
+  error?: string;
+  helperText?: string;
+  placeholder?: string;
 }
 
 export function Select({
@@ -39,7 +53,7 @@ export function Select({
   id,
   placeholder,
   ...props
-}) {
+}: SelectProps) {
   const selectId = id || React.useId();
   const errorId = error ? `${selectId}-error` : undefined;
   const helperId = helperText ? `${selectId}-helper` : undefined;
@@ -52,12 +66,12 @@ export function Select({
       <select
         id={selectId}
         className={`select ${error ? 'input-error' : ''}`}
-        aria-invalid={error ? 'true' : 'false'}
+        aria-invalid={error ? true : false}
         aria-describedby={describedBy}
         {...props}
       >
         {placeholder && <option value="" disabled>{placeholder}</option>}
-        {options.map(opt => (
+        {options.map((opt) => (
           <option key={opt.value} value={opt.value}>
             {opt.label}
           </option>
@@ -69,6 +83,13 @@ export function Select({
   );
 }
 
+export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label?: string;
+  error?: string;
+  helperText?: string;
+  rows?: number;
+}
+
 export function Textarea({
   label,
   error,
@@ -77,7 +98,7 @@ export function Textarea({
   id,
   rows = 4,
   ...props
-}) {
+}: TextareaProps) {
   const textareaId = id || React.useId();
   const errorId = error ? `${textareaId}-error` : undefined;
   const helperId = helperText ? `${textareaId}-helper` : undefined;
@@ -90,7 +111,7 @@ export function Textarea({
       <textarea
         id={textareaId}
         className={`textarea ${error ? 'input-error' : ''}`}
-        aria-invalid={error ? 'true' : 'false'}
+        aria-invalid={error ? true : false}
         aria-describedby={describedBy}
         rows={rows}
         {...props}
@@ -101,7 +122,12 @@ export function Textarea({
   );
 }
 
-export function Checkbox({ label, className = '', ...props }) {
+export interface CheckboxProps extends React.InputHTMLAttributes<HTMLInputElement> {
+  label: string;
+  className?: string;
+}
+
+export function Checkbox({ label, className = '', ...props }: CheckboxProps) {
   const checkboxId = React.useId();
 
   return (

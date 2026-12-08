@@ -11,7 +11,7 @@ export default defineConfig({
       '/search': {
         target: 'http://localhost:8000',
         changeOrigin: true,
-        bypass: (req, _res, _options) => {
+        bypass: (req) => {
           if (req.method !== 'POST') {
             return '/index.html'; // Let Vite serve the SPA entry point
           }
@@ -20,7 +20,7 @@ export default defineConfig({
       '/ask': {
         target: 'http://localhost:8000',
         changeOrigin: true,
-        bypass: (req, _res, _options) => {
+        bypass: (req) => {
           if (req.method !== 'POST') {
             return '/index.html';
           }
@@ -29,7 +29,7 @@ export default defineConfig({
       '/ingest': {
         target: 'http://localhost:8000',
         changeOrigin: true,
-        bypass: (req, _res, _options) => {
+        bypass: (req) => {
           if (req.method !== 'POST') {
             return '/index.html';
           }
@@ -40,7 +40,7 @@ export default defineConfig({
       '/documents': {
         target: 'http://localhost:8000',
         changeOrigin: true,
-        bypass: (req, _res, _options) => {
+        bypass: (req) => {
           if (req.method !== 'POST') {
             return '/index.html';
           }
@@ -50,7 +50,7 @@ export default defineConfig({
       '/extract': {
         target: 'http://localhost:8000',
         changeOrigin: true,
-        bypass: (req, _res, _options) => {
+        bypass: (req) => {
           if (req.method !== 'POST') {
             return '/index.html';
           }
@@ -59,7 +59,7 @@ export default defineConfig({
       '/extraction': {
         target: 'http://localhost:8000',
         changeOrigin: true,
-        bypass: (req, _res, _options) => {
+        bypass: (req) => {
           if (req.method !== 'POST') {
             return '/index.html';
           }

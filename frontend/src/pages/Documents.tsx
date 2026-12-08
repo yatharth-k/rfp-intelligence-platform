@@ -1,37 +1,30 @@
-import React, { useState, useEffect } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
-import {
-  FileText,
-  Search,
-  ChevronRight,
-  ChevronDown,
-  Loader2,
-  Copy,
-  Eye,
-  Layers,
-} from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { FileText, Search, ChevronRight, ChevronDown, Copy, Layers, CheckCircle } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
-import { Input, Select } from '../components/Input';
+import { Select } from '../components/Input';
 import { listBids, listDocuments, getDocumentChunks } from '../api';
+import type { Bid, Document, Chunk } from '../types';
+
+type ViewMode = 'list' | 'chunks';
 
 export default function Documents() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
 
-  const [bids, setBids] = useState([]);
+  const [bids, setBids] = useState<Bid[]>([]);
   const [selectedBid, setSelectedBid] = useState(searchParams.get('bid') || '');
-  const [documents, setDocuments] = useState([]);
-  const [selectedDoc, setSelectedDoc] = useState(null);
-  const [chunks, setChunks] = useState([]);
+  const [documents, setDocuments] = useState<Document[]>([]);
+  const [selectedDoc, setSelectedDoc] = useState<Document | null>(null);
+  const [chunks, setChunks] = useState<Chunk[]>([]);
   const [loading, setLoading] = useState(false);
   const [docLoading, setDocLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [viewMode, setViewMode] = useState('list'); // 'list' | 'chunks'
+  const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
 
   useEffect(() => {
     let mounted = true;
-    listBids().then(res => {
+    listBids().then((res) => {
       if (mounted) {
         const bidList = res.data.bids || [];
         setBids(bidList);
@@ -40,7 +33,9 @@ export default function Documents() {
         }
       }
     }).catch(console.error);
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -62,13 +57,13 @@ export default function Documents() {
       setChunks([]);
       setViewMode('list');
     } catch (err) {
-      setError(err.message);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
   };
 
-  const loadChunks = async (doc) => {
+  const loadChunks = async (doc: Document) => {
     setDocLoading(true);
     setSelectedDoc(doc);
     setViewMode('chunks');
@@ -76,13 +71,13 @@ export default function Documents() {
       const res = await getDocumentChunks(selectedBid, doc.file_name);
       setChunks(res.data.chunks || []);
     } catch (err) {
-      setError(err.message);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setDocLoading(false);
     }
   };
 
-  const copyChunk = (text) => {
+  const copyChunk = (text: string) => {
     navigator.clipboard.writeText(text);
   };
 
@@ -96,7 +91,9 @@ export default function Documents() {
           <CardContent className="empty-state">
             <FileText size={48} />
             <p>No bids indexed yet</p>
-            <p className="hint">Go to <strong>Ingest</strong> to upload and index documents first</p>
+            <p className="hint">
+              Go to <strong>Ingest</strong> to upload and index documents first
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -117,7 +114,12 @@ export default function Documents() {
             <Select
               value={selectedBid}
               onChange={(e) => setSelectedBid(e.target.value)}
-              options={bids.map(b => ({ value: b.bid_id, label: `${b.bid_id} (${b.n_files} files, ${b.n_chunks} chunks)` }))}
+              options={
+                bids.map((b) => ({
+                  value: b.bid_id,
+                  label: `${b.bid_id} (${b.n_files ?? 0} files, ${b.n_chunks ?? 0} chunks)`,
+                }))
+              }
               placeholder="Choose a bid"
             />
           </CardContent>
@@ -141,7 +143,7 @@ export default function Documents() {
                 </div>
               ) : (
                 <div className="documents-grid">
-                  {documents.map(doc => (
+                  {documents.map((doc) => (
                     <div key={doc.file_name} className="doc-card" onClick={() => loadChunks(doc)}>
                       <div className="doc-icon">
                         <FileText size={24} />
@@ -151,7 +153,9 @@ export default function Documents() {
                         <div className="doc-meta">
                           <span className="badge">{doc.doc_type}</span>
                           {doc.addendum_number && (
-                            <span className="badge badge-warning">Addendum #{doc.addendum_number}</span>
+                            <span className="badge badge-warning">
+                              Addendum #{doc.addendum_number}
+                            </span>
                           )}
                           <span className="doc-stats">{doc.chunk_count} chunks</span>
                           <span className="doc-stats">{doc.page_count} pages</span>
@@ -163,7 +167,7 @@ export default function Documents() {
                 </div>
               )}
             </CardContent>
-        </Card>
+          </Card>
         )}
 
         {viewMode === 'chunks' && selectedDoc && (
@@ -208,11 +212,7 @@ export default function Documents() {
                       </div>
                       <pre className="chunk-text">{chunk.text}</pre>
                       <div className="chunk-actions">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => copyChunk(chunk.text)}
-                        >
+                        <Button variant="ghost" size="sm" onClick={() => copyChunk(chunk.text)}>
                           <Copy size={14} /> Copy
                         </Button>
                       </div>
@@ -221,7 +221,7 @@ export default function Documents() {
                 </div>
               )}
             </CardContent>
-        </Card>
+          </Card>
         )}
       </div>
     </div>

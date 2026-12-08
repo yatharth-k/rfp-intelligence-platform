@@ -23,7 +23,7 @@ A comprehensive platform for ingesting, indexing, searching, and extracting inte
 - **Hybrid Search**: BM25 keyword search + semantic vector search with Reciprocal Rank Fusion (RRF) and cross-encoder reranking
 - **Multi-Agent Q&A**: Question classification, retrieval, and answer synthesis with citations
 - **Field Extraction**: Automated extraction of key RFP fields with validation
-- **Web Interface**: React-based dashboard for search, Q&A, document browsing, and extraction
+- **Web Interface**: React + TypeScript-based dashboard for search, Q&A, document browsing, and extraction
 
 ## Architecture
 
@@ -71,7 +71,7 @@ graph TB
     subgraph "API & UI"
         T --> X[FastAPI Server]
         W --> X
-        X --> Y[React Frontend]
+        X --> Y[React + TypeScript Frontend]
     end
 ```
 
@@ -135,6 +135,7 @@ cd frontend && npm install
 
 Key dependencies:
 - `react`, `react-dom`, `react-router-dom` - UI framework
+- `typescript` - Type safety
 - `axios` - API client
 - `lucide-react` - Icons
 - `vite` - Build tool
@@ -222,7 +223,7 @@ python main.py qa_log
 
 ## Frontend (Web UI)
 
-The React frontend provides:
+The React + TypeScript frontend provides:
 - **Dashboard** - Overview of bids and indexing status
 - **Ingest** - Upload and index documents
 - **Search** - Search across documents with mode selection

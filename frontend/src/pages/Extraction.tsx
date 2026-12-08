@@ -1,34 +1,25 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import {
-  Database,
-  Loader2,
-  CheckCircle,
-  XCircle,
-  AlertCircle,
-  Search,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-} from 'lucide-react';
+import { Database, Loader2, AlertCircle, Search, ChevronDown, ChevronUp, Copy } from 'lucide-react';
 import { Card, CardHeader, CardContent } from '../components/Card';
 import { Button } from '../components/Button';
-import { Input, Select } from '../components/Input';
+import { Select } from '../components/Input';
 import { extractFields, listBids } from '../api';
+import type { Bid, ExtractionResponse } from '../types';
 
 export default function Extraction() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
-  const [bids, setBids] = useState([]);
+  const [bids, setBids] = useState<Bid[]>([]);
   const [selectedBid, setSelectedBid] = useState(searchParams.get('bid') || '');
-  const [extraction, setExtraction] = useState(null);
+  const [extraction, setExtraction] = useState<ExtractionResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [expandedFields, setExpandedFields] = useState({});
+  const [error, setError] = useState<string | null>(null);
+  const [expandedFields, setExpandedFields] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let mounted = true;
-    listBids().then(res => {
+    listBids().then((res) => {
       if (mounted) {
         const bidList = res.data.bids || [];
         setBids(bidList);
@@ -37,7 +28,9 @@ export default function Extraction() {
         }
       }
     }).catch(console.error);
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -46,7 +39,10 @@ export default function Extraction() {
   }, [searchParams.get('bid')]);
 
   const handleExtract = async () => {
-    if (!selectedBid) { setError('Please select a bid'); return; }
+    if (!selectedBid) {
+      setError('Please select a bid');
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -57,27 +53,27 @@ export default function Extraction() {
       const res = await extractFields(selectedBid);
       setExtraction(res.data);
     } catch (err) {
-      setError(err.message);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
   };
 
-  const toggleField = (fieldName) => {
-    setExpandedFields(prev => ({ ...prev, [fieldName]: !prev[fieldName] }));
+  const toggleField = (fieldName: string) => {
+    setExpandedFields((prev) => ({ ...prev, [fieldName]: !prev[fieldName] }));
   };
 
-  const copyToClipboard = (text) => {
+  const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
   };
 
-  const getStatusColor = (status) => {
+  const getStatusColor = (status: string | null | undefined) => {
     if (status === 'found') return 'success';
     if (status === 'not_found') return 'danger';
     return 'warning';
   };
 
-  const getStatusLabel = (status) => {
+  const getStatusLabel = (status: string | null | undefined) => {
     if (status === 'found') return 'Found';
     if (status === 'not_found') return 'Not Found';
     return 'Partial';
@@ -93,7 +89,9 @@ export default function Extraction() {
           <CardContent className="empty-state">
             <Database size={48} />
             <p>No bids indexed yet</p>
-            <p className="hint">Go to <strong>Ingest</strong> to upload and index documents first</p>
+            <p className="hint">
+              Go to <strong>Ingest</strong> to upload and index documents first
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -114,7 +112,12 @@ export default function Extraction() {
             <Select
               value={selectedBid}
               onChange={(e) => setSelectedBid(e.target.value)}
-              options={bids.map(b => ({ value: b.bid_id, label: `${b.bid_id} (${b.n_files} files, ${b.n_chunks} chunks)` }))}
+              options={
+                bids.map((b) => ({
+                  value: b.bid_id,
+                  label: `${b.bid_id} (${b.n_files ?? 0} files, ${b.n_chunks ?? 0} chunks)`,
+                }))
+              }
               placeholder="Choose a bid"
             />
             <Button
@@ -144,20 +147,20 @@ export default function Extraction() {
           <Card>
             <CardHeader
               title="Extraction Results"
-              subtitle={`Status: ${extraction.status} • Passed: ${extraction.validation?.passed || 0} • Failed: ${extraction.validation?.failed || 0} • Not Found: ${extraction.validation?.not_found || 0}`}
+              subtitle={`Status: ${extraction.status} • Passed: ${extraction.validation.passed} • Failed: ${extraction.validation.failed} • Not Found: ${extraction.validation.not_found}`}
             />
             <CardContent>
               <div className="validation-summary">
                 <div className="validation-stat">
-                  <span className="stat-value success">{extraction.validation?.passed || 0}</span>
+                  <span className="stat-value success">{extraction.validation.passed}</span>
                   <span className="stat-label">Passed</span>
                 </div>
                 <div className="validation-stat">
-                  <span className="stat-value warning">{extraction.validation?.not_found || 0}</span>
+                  <span className="stat-value warning">{extraction.validation.not_found}</span>
                   <span className="stat-label">Not Found</span>
                 </div>
                 <div className="validation-stat">
-                  <span className="stat-value danger">{extraction.validation?.failed || 0}</span>
+                  <span className="stat-value danger">{extraction.validation.failed}</span>
                   <span className="stat-label">Failed</span>
                 </div>
               </div>
@@ -173,11 +176,14 @@ export default function Extraction() {
                         <div className="field-info">
                           <h4 className="field-name">{fieldName}</h4>
                           <div className="field-meta">
-                            <span className={`field-status status-${getStatusColor(field.status || 'not_found')}`}>
-                              {getStatusLabel(field.status || 'not_found')}
+                            <span
+                              className={`field-status status-${getStatusColor(field.status)}`}
+                            >
+                              {getStatusLabel(field.status)}
                             </span>
-                            <span className="field-confidence">Confidence: {(field.confidence * 100).toFixed(0)}%</span>
-                            <span className="field-type">Type: {field.value_type || 'text'}</span>
+                            <span className="field-confidence">
+                              Confidence: {(field.confidence * 100).toFixed(0)}%
+                            </span>
                           </div>
                         </div>
                         <div className="field-actions">
@@ -242,9 +248,9 @@ export default function Extraction() {
                 </div>
               ) : null}
             </CardContent>
-        </Card>
-          </div>
-        )}
-      </div>
+          </Card>
+        </div>
+      )}
+    </div>
   );
 }

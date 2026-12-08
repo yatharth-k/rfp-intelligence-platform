@@ -38,11 +38,6 @@
   transition: opacity 0.2s;
 }
 
-.sidebar-header h1.hidden {
-  opacity: 0;
-  width: 0;
-}
-
 .collapse-btn {
   background: none;
   border: none;
@@ -119,11 +114,7 @@
     bottom: 0;
     width: 240px;
     transform: translateX(-100%);
-    box-shadow: 0 0 20px rgba(0,0,0,0.1);
-  }
-
-  .sidebar.open {
-    transform: translateX(0);
+    box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
   }
 
   .main-content {
