@@ -466,6 +466,77 @@ body {
   background: var(--secondary-bg);
 }
 
+/* ===== Dashboard enhancements ===== */
+.stat-context {
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-top: 2px;
+  display: block;
+}
+.table-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.table-filter {
+  flex: 1;
+  max-width: 320px;
+}
+.anomaly-card {
+  border-left: 4px solid var(--warning);
+}
+.anomaly-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.anomaly-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.anomaly-bid {
+  font-weight: 600;
+  min-width: 140px;
+}
+.anomaly-meta {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.anomaly-hint {
+  color: var(--fg-muted);
+  font-size: 11px;
+  margin-left: auto;
+  max-width: 340px;
+}
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 500;
+  backdrop-filter: blur(2px);
+}
+.confirm-dialog {
+  width: min(440px, 92vw);
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.quick-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* ===== Page shells ===== */
 .page {
   display: flex;
