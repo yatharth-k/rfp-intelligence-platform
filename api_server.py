@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -38,11 +39,24 @@ async def lifespan(app: FastAPI):
             await loop.run_in_executor(worker, app.state.pipeline.close)
 
 
+# Local dev origins are always allowed. For deployment, set the ALLOWED_ORIGINS
+# environment variable (comma-separated), e.g. "https://my-app.vercel.app".
+DEFAULT_ORIGINS = [
+    "http://localhost:3000", "http://127.0.0.1:3000",
+    "http://localhost:5173", "http://127.0.0.1:5173",
+]
+EXTRA_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app = FastAPI(title="RFP Intelligence Platform API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
-    CORSMiddleware, allow_origins=["http://localhost:3000", "http://127.0.0.1:3000",
-                                   "http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["GET", "POST"], allow_headers=["*"],
+    CORSMiddleware,
+    allow_origins=DEFAULT_ORIGINS + EXTRA_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
 )
 
 
