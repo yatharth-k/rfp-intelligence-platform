@@ -43,6 +43,12 @@ def detect(path: Path, first_page_text: str | None = None) -> DetectionResult:
     4. LLM fallback (only when 1-3 are ambiguous)
     """
     path_str = path.name.lower()
+    if path.suffix.lower() == ".txt":
+        doc_type, addendum_number, doc_date = _detect_from_filename(path_str)
+        if doc_type == "other":
+            doc_type, addendum_number, doc_date = _detect_from_content(first_page_text)
+        return DetectionResult(file_kind="text", doc_type=doc_type,
+                               addendum_number=addendum_number, doc_date=doc_date)
 
     # 1. Extension check
     if path.suffix.lower() in (".html", ".htm"):

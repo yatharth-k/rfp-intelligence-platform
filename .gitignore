@@ -21,6 +21,7 @@ storage/*.db
 storage/*.sqlite
 storage/*.sqlite-shm
 storage/*.sqlite-wal
+storage/pipeline.lock
 storage/qdrant/
 storage/qdrant_test/
 storage/parsed/
@@ -46,4 +47,6 @@ eggs/
 !README.md
 !outputs/evaluation/*.md
 *.txt
+!requirements.txt
+.backend_port
 !outputs/qa_log.json

@@ -11,6 +11,7 @@ number of top results are returned.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from schemas import Chunk
@@ -31,10 +32,11 @@ class Reranker:
     """
 
     def __init__(self, model_name: str = "cross-encoder/nli-deberta-v3-base",
-                 top_n: int = 20):
+                 top_n: int = 20, client=None):
         self.model_name = model_name
         self.top_n = top_n
         self._model = None
+        self.client = client
 
     def _get_model(self):
         """Lazy-load the cross-encoder model."""
@@ -76,6 +78,14 @@ class Reranker:
 
         n_to_return = top_n or self.top_n
         n_to_return = min(n_to_return, len(results))
+        if self.client is not None:
+            ranked = self.client.rerank(query, [row["text"] for row in results], top_n=n_to_return)
+            if not ranked.results:
+                raise ValueError("The reranking provider returned no rankings.")
+            return [
+                {**results[hit.index], "cross_encoder_score": hit.score01}
+                for hit in ranked.results
+            ]
 
         model = self._get_model() or self._get_fallback_model(model_name)
 
@@ -98,7 +108,7 @@ class Reranker:
 
         try:
             # Get cross-encoder scores
-            scores = self._model.predict(pairs)
+            scores = model.predict(pairs)
 
             # Build result dicts with scores
             scored_results = []

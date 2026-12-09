@@ -1,76 +1,33 @@
-import { defineConfig } from 'vite';
+import { readFileSync } from 'node:fs';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    port: 3000,
-    host: '0.0.0.0',
-    proxy: {
-      // Only proxy POST requests for API endpoints, let Vite serve index.html for GET (client-side routing)
-      '/search': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        bypass: (req) => {
-          if (req.method !== 'POST') {
-            return '/index.html'; // Let Vite serve the SPA entry point
-          }
-        },
-      },
-      '/ask': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        bypass: (req) => {
-          if (req.method !== 'POST') {
-            return '/index.html';
-          }
-        },
-      },
-      '/ingest': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        bypass: (req) => {
-          if (req.method !== 'POST') {
-            return '/index.html';
-          }
-        },
-      },
-      '/index': { target: 'http://localhost:8000', changeOrigin: true },
-      '/bids': { target: 'http://localhost:8000', changeOrigin: true },
-      '/documents': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        bypass: (req) => {
-          if (req.method !== 'POST') {
-            return '/index.html';
-          }
-        },
-      },
-      '/chunks': { target: 'http://localhost:8000', changeOrigin: true },
-      '/extract': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        bypass: (req) => {
-          if (req.method !== 'POST') {
-            return '/index.html';
-          }
-        },
-      },
-      '/extraction': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-        bypass: (req) => {
-          if (req.method !== 'POST') {
-            return '/index.html';
-          }
-        },
-      },
-      '/upload': { target: 'http://localhost:8000', changeOrigin: true },
-      '/health': { target: 'http://localhost:8000', changeOrigin: true },
+function backendPort() {
+  try {
+    const port = Number(readFileSync(new URL('../.backend_port', import.meta.url), 'utf8').trim());
+    if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  return 8000;
+}
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const target = process.env.VITE_API_PROXY_TARGET || env.VITE_API_PROXY_TARGET
+    || 'http://127.0.0.1:' + backendPort();
+  const proxy = {
+    '/api': {
+      target,
+      changeOrigin: true,
+      rewrite: (path: string) => path.replace(/^\/api(?=\/|$)/, ''),
     },
-  },
-  build: {
-    outDir: 'dist',
-    sourcemap: true,
-  },
+  };
+
+  return {
+    plugins: [react()],
+    server: { port: 3000, host: '127.0.0.1', proxy },
+    preview: { host: '127.0.0.1', proxy },
+    build: { outDir: 'dist', sourcemap: true },
+  };
 });

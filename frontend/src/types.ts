@@ -1,17 +1,26 @@
+export interface Health {
+  status: string;
+  capabilities: { semantic: boolean; reranking: boolean; extraction: boolean };
+}
+
 export interface Bid {
   bid_id: string;
   n_files: number;
   n_chunks: number;
-  status?: string | null;
+  status: string;
 }
 
-export interface SearchResult {
-  rank: number;
-  chunk_id: string;
+export interface SourceLocation {
+  bid_id: string;
   file_name: string;
-  doc_type: string;
+  chunk_id: string;
   page_start: number;
   page_end: number;
+}
+
+export interface SearchResult extends SourceLocation {
+  rank: number;
+  doc_type: string;
   section: string | null;
   kind: string;
   text: string;
@@ -32,13 +41,20 @@ export interface AskResponse {
   confidence: number;
   sources: SearchResult[];
   question_type: string;
+  not_found: boolean;
+  degraded: boolean;
+}
+
+export interface ExtractionSource extends SourceLocation {
+  text: string;
+  quote: string | null;
 }
 
 export interface FieldExtraction {
   value: unknown;
   confidence: number;
-  sources: string[];
-  status: string;
+  sources: ExtractionSource[];
+  status: 'found' | 'not_found' | 'partial' | 'failed';
   notes: string;
 }
 
@@ -57,32 +73,22 @@ export interface Document {
   addendum_number: number | null;
 }
 
-export interface Chunk {
-  chunk_id: string;
+export interface Chunk extends SourceLocation {
   text: string;
-  page_start: number;
-  page_end: number;
   kind: string;
+  doc_type: string;
   section: string | null;
   embedded: boolean;
 }
 
-export interface IngestResponse {
-  bid_id?: string;
-  files_parsed?: number;
-  ok_count?: number;
-  partial_count?: number;
-  failed_count?: number;
-  skipped_count?: number;
-  total_pages?: number;
-  warnings?: string[];
-}
-
 export interface IndexResponse {
-  bid_id?: string;
-  files_indexed?: number;
-  chunks_added?: number;
-  embedding_calls?: number;
-  cache_hits?: number;
-  duration_seconds?: number;
+  bid_id: string;
+  files_seen: number;
+  files_indexed: number;
+  files_unchanged: number;
+  files_skipped: number;
+  files_failed: number;
+  chunks_added: number;
+  degraded: boolean;
+  warnings: string[];
 }

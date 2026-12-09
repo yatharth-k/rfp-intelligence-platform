@@ -1,254 +1,199 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Search as SearchIcon, Loader2, Copy } from 'lucide-react';
-import { Card, CardHeader, CardContent } from '../components/Card';
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, ChevronDown, FileText, Search as SearchIcon, SlidersHorizontal } from 'lucide-react';
+import { errorMessage, searchDocuments } from '../api';
 import { Button } from '../components/Button';
-import { Input, Select } from '../components/Input';
 import { PageHeader } from '../components/PageHeader';
-import { searchDocuments, listBids, isRequestCancelled } from '../api';
-import type { Bid, SearchResult } from '../types';
+import { useWorkspace } from '../components/Workspace';
+import { EmptyState, Notice, countLabel, docTypeLabel, pageRange, sourceLink } from '../components/WorkspaceUI';
+import type { SearchResponse } from '../types';
 
-const SEARCH_MODES = [
-  { value: 'dense', label: 'Semantic' },
-  { value: 'bm25', label: 'Keyword' },
-  { value: 'hybrid', label: 'Hybrid' },
-  { value: 'hybrid_rerank', label: 'Hybrid + Rerank' },
-] as const;
+const modes = [
+  { value: 'hybrid', label: 'Hybrid', description: 'Combine keywords and semantic similarity.' },
+  { value: 'bm25', label: 'Keyword', description: 'Match terms and quoted phrases.' },
+  { value: 'dense', label: 'Semantic', description: 'Match passages by meaning.' },
+  { value: 'hybrid_rerank', label: 'Hybrid + rerank', description: 'Reorder hybrid results with the reranking model.' },
+];
+
+const commonWords = new Set(['and', 'are', 'for', 'from', 'that', 'the', 'this', 'what', 'when', 'where', 'which', 'with']);
+
+function PassagePreview({ text, query }: { text: string; query: string }) {
+  const tokens = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = Array.from(new Set(tokens.filter((token) => token.length > 2 && !commonWords.has(token)))).slice(0, 12);
+  const pattern = words.length
+    ? new RegExp('(?<![\\p{L}\\p{N}])(' + words.join('|') + ')(?![\\p{L}\\p{N}])', 'iu')
+    : null;
+  const offset = pattern?.exec(text)?.index ?? 0;
+  const contextStart = offset > 220 ? offset - 130 : 0;
+  const boundary = contextStart ? text.indexOf(' ', contextStart) : -1;
+  const start = boundary > contextStart && boundary < offset ? boundary + 1 : contextStart;
+  const cutoff = text.lastIndexOf(' ', start + 460);
+  const end = cutoff > start + 350 && text.length > start + 460 ? cutoff : start + 460;
+  const sample = text.slice(start, end);
+  return (
+    <p className="passage-text">
+      {start > 0 && '…'}{pattern ? sample.split(pattern).map((part, index) =>
+        index % 2 ? <mark key={index}>{part}</mark> : part,
+      ) : sample}{end < text.length && '…'}
+    </p>
+  );
+}
 
 export default function Search() {
-  const [searchParams, setSearchParams] = useSearchParams();
-
-  const [query, setQuery] = useState(searchParams.get('q') || '');
-  const [selectedBids, setSelectedBids] = useState<string[]>(
-    searchParams.get('bid') ? [searchParams.get('bid') as string] : [],
-  );
-  const [mode, setMode] = useState(searchParams.get('mode') || 'hybrid_rerank');
-  const [topK, setTopK] = useState(parseInt(searchParams.get('top_k') || '10', 10));
-
-  const [bids, setBids] = useState<Bid[]>([]);
-  const [results, setResults] = useState<SearchResult[]>([]);
+  const { bids, health } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const submitted = params.get('q') || '';
+  const submittedMode = params.get('mode') || 'hybrid';
+  const submittedBids = params.getAll('bid').join('\n');
+  const submittedLimit = Number(params.get('top_k') || '10');
+  const [query, setQuery] = useState(submitted);
+  const [scope, setScope] = useState<string[]>(params.getAll('bid'));
+  const [mode, setMode] = useState(submittedMode);
+  const [limit, setLimit] = useState(submittedLimit);
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<SearchResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [totalCount, setTotalCount] = useState(0);
-  const [degraded, setDegraded] = useState(false);
-
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const requestIdRef = useRef(0);
+  const [error, setError] = useState('');
+  const modeDescription = modes.find((option) => option.value === mode)?.description;
 
   useEffect(() => {
-    let mounted = true;
-    listBids().then((res) => {
-      if (mounted) setBids(res.data.bids || []);
-    }).catch(console.error);
-    return () => {
-      mounted = false;
-    };
-  }, []);
+    setQuery(submitted);
+    setMode(submittedMode);
+    setScope(submittedBids ? submittedBids.split('\n') : []);
+    setLimit(submittedLimit);
+  }, [submitted, submittedMode, submittedBids, submittedLimit]);
 
-  const performSearch = useCallback(async () => {
-    if (!query.trim()) return;
-
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
+  useEffect(() => {
+    setResult(null);
+    setError('');
+    if (!submitted.trim()) {
+      setLoading(false);
+      return;
     }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    const thisRequestId = ++requestIdRef.current;
-
+    const request = new AbortController();
     setLoading(true);
-    setError(null);
+    searchDocuments(submitted, submittedBids ? submittedBids.split('\n') : [], submittedLimit, submittedMode, request.signal).then(
+      ({ data }) => { if (!request.signal.aborted) setResult(data); },
+      (failure) => { if (!request.signal.aborted) setError(errorMessage(failure)); },
+    ).finally(() => { if (!request.signal.aborted) setLoading(false); });
+    return () => request.abort();
+  }, [submitted, submittedBids, submittedLimit, submittedMode, revision]);
 
-    try {
-      const bidIds = selectedBids.length > 0 ? selectedBids : undefined;
-      const res = await searchDocuments(query, bidIds, topK, mode, controller.signal);
-
-      if (controller.signal.aborted) return;
-      if (thisRequestId !== requestIdRef.current) return;
-
-      setResults(res.data.results || []);
-      setTotalCount(res.data.total_count || 0);
-      setDegraded(res.data.degraded || false);
-    } catch (err) {
-      if (isRequestCancelled(err)) return;
-      if (thisRequestId !== requestIdRef.current) return;
-      setError(err instanceof Error ? err.message : String(err));
-      setResults([]);
-    } finally {
-      if (thisRequestId === requestIdRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [query, selectedBids, mode, topK]);
-
-  useEffect(() => {
-    if (query.trim()) {
-      performSearch();
-    } else {
-      setResults([]);
-      setTotalCount(0);
-    }
-  }, [performSearch]);
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const params = new URLSearchParams();
-    if (query) params.set('q', query);
-    if (selectedBids.length > 0) params.set('bid', selectedBids[0]);
-    params.set('mode', mode);
-    params.set('top_k', topK.toString());
-    setSearchParams(params);
-  };
-
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-  };
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!query.trim()) return;
+    const next = new URLSearchParams({ q: query.trim(), mode, top_k: String(limit) });
+    scope.forEach((bidId) => next.append('bid', bidId));
+    setParams(next);
+    setRevision((value) => value + 1);
+  }
 
   return (
     <div className="page">
-      <PageHeader
-        title="Search Documents"
-        subtitle="Search across indexed RFP documents using keyword or semantic search"
-      />
+      <PageHeader title="Search" subtitle="Find passages across your bid library and open the cited documents." />
 
-      <Card>
-        <CardContent style={{ padding: 0 }}>
-          <form onSubmit={handleSearch} className="search-form">
-            <div className="search-input-wrapper">
-              <Input
-                placeholder="Search for... (e.g., 'bid submission deadline', 'bid bond', 'addendum changes')"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="search-input"
-              />
-              <Button
-                type="submit"
-                variant="primary"
-                size="lg"
-                loading={loading}
-                disabled={loading || !query.trim()}
-              >
-                <SearchIcon size={20} />
-              </Button>
-            </div>
-
-            <div className="search-options">
-              <div className="option-group">
-                <label>Search in:</label>
-                <div className="bid-selector">
-                  {bids.map((bid) => (
-                    <label key={bid.bid_id} className="bid-chip">
-                      <input
-                        type="checkbox"
-                        checked={selectedBids.includes(bid.bid_id)}
-                        onChange={(e) =>
-                          setSelectedBids((prev) =>
-                            e.target.checked ? [...prev, bid.bid_id] : prev.filter((b) => b !== bid.bid_id),
-                          )
-                        }
-                      />
-                      <span>{bid.bid_id}</span>
-                      <span className="chip-meta">{bid.n_chunks} chunks</span>
-                    </label>
-                  ))}
-                  {bids.length === 0 && <span className="no-bids">No bids indexed yet</span>}
-                  {selectedBids.length === 0 && bids.length > 0 && (
-                    <span className="hint">No bid selected — searches all bids</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="option-group">
-                <Select
-                  label="Mode"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value)}
-                  options={SEARCH_MODES.map((m) => ({ value: m.value, label: m.label }))}
-                  disabled={loading}
-                />
-              </div>
-
-              <div className="option-group">
-                <Input
-                  type="number"
-                  label="Top K"
-                  value={topK}
-                  onChange={(e) =>
-                    setTopK(Math.max(1, Math.min(50, parseInt(e.target.value || '10', 10))))
-                  }
-                  min={1}
-                  max={50}
-                  disabled={loading}
-                />
-              </div>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-
-      {error && (
-        <div className="alert alert-error">
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" onClick={performSearch}>
-            Retry
-          </Button>
+      <form className="panel search-panel" onSubmit={submit}>
+        <div className="search-controls">
+          <label className="field query-field">
+            <span>Search documents</span>
+            <span className="search-field query-input">
+              <SearchIcon size={18} aria-hidden="true" />
+              <input value={query} onChange={(event) => setQuery(event.target.value)}
+                type="search" maxLength={4000} required placeholder="e.g. submission deadline or warranty requirements" />
+            </span>
+          </label>
+          <Button type="submit" disabled={!query.trim()}>Search</Button>
         </div>
+        <details className="search-options">
+          <summary>
+            <SlidersHorizontal size={15} aria-hidden="true" /> Search options
+            <span>{scope.length ? countLabel(scope.length, 'bid') : 'All bids'}</span>
+            <ChevronDown size={15} className="disclosure-chevron" aria-hidden="true" />
+          </summary>
+          <div className="options-grid">
+            <fieldset className="scope-options">
+              <legend>Limit to bids</legend>
+              <div className="checklist">
+                {bids.length ? bids.map((bid) => (
+                  <label key={bid.bid_id} className="mono">
+                    <input type="checkbox" checked={scope.includes(bid.bid_id)} onChange={(event) => {
+                      setScope((current) => event.target.checked ? [...current, bid.bid_id] : current.filter((item) => item !== bid.bid_id));
+                    }} />
+                    {bid.bid_id}
+                  </label>
+                )) : <span>No indexed bids yet.</span>}
+              </div>
+              {scope.length > 0 && <Button variant="ghost" size="sm" onClick={() => setScope([])}>Search all bids</Button>}
+            </fieldset>
+            <label className="field">
+              <span>Search mode</span>
+              <select value={mode} onChange={(event) => setMode(event.target.value)}>
+                {modes.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+              <small>{modeDescription}</small>
+            </label>
+            <label className="field">
+              <span>Result limit</span>
+              <select value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
+                {[5, 10, 20, 50].map((value) => <option key={value} value={value}>{value} passages</option>)}
+              </select>
+            </label>
+          </div>
+        </details>
+      </form>
+
+      {error && <Notice tone="error">{error}</Notice>}
+      {loading && <div className="panel center-status" role="status"><span className="loading-ring" /> Searching indexed passages…</div>}
+      {result?.degraded && (
+        <Notice tone="warning">
+          {submittedMode === 'dense' || submittedMode === 'vector'
+            ? 'Semantic search is unavailable. Change the search mode to Keyword or Hybrid.'
+            : 'A search provider is unavailable. Showing results from the available indexes.'}
+        </Notice>
       )}
-
-      {(degraded || loading) && (
-        <div className="alert alert-warning">
-          {loading && <Loader2 size={16} className="spin" />}
-          {degraded && <span>Search running in degraded mode</span>}
-          {loading && <span>Searching...</span>}
-        </div>
-      )}
-
-      <Card>
-        <CardHeader
-          title="Search Results"
-          subtitle={
-            totalCount > 0
-              ? `${totalCount} result${totalCount !== 1 ? 's' : ''} found`
-              : 'Enter a query to search'
-          }
-        />
-        <CardContent>
-          {results.length === 0 && !loading && query.trim() && (
-            <div className="empty-state">
-              <SearchIcon size={48} />
-              <p>No results found for "{query}"</p>
-              <p className="hint">Try different keywords or check if documents are indexed</p>
-            </div>
-          )}
-
-          {results.length > 0 && (
-            <div className="results-list">
-              {results.map((result) => (
-                <div key={result.chunk_id} className="result-item">
-                  <div className="result-header">
-                    <span className="result-rank">#{result.rank}</span>
-                    <span className="result-file">{result.file_name}</span>
-                    <span className="result-meta">
-                      {result.doc_type} • p.{result.page_start}-{result.page_end}
-                      {result.section && ` • ${result.section}`}
-                    </span>
-                  </div>
-                  <div className="result-text">{result.text}</div>
-                  <div className="result-footer">
-                    <span className="result-kind">{result.kind}</span>
-                    {result.score !== null && result.score !== undefined && (
-                      <span className="result-score">Score: {result.score.toFixed(3)}</span>
-                    )}
-                    <Button variant="ghost" size="sm" onClick={() => copyToClipboard(result.text)}>
-                      <Copy size={14} />
-                    </Button>
+      {result && result.results.length > 0 && (
+        <section className="results-region panel" aria-label="Search results">
+          <div className="panel-heading results-heading">
+            <div><h2>Search results</h2><p>“{result.query}”</p></div>
+            <span className="result-count mono" role="status">{countLabel(result.total_count, 'passage')}</span>
+          </div>
+          {result.results.map((row) => (
+            <article className="result-row" key={row.chunk_id}>
+              <header className="result-header">
+                <FileText size={17} strokeWidth={1.65} aria-hidden="true" />
+                <div className="result-title">
+                  <h3>{row.file_name}</h3>
+                  <div className="inline-meta">
+                    <span className="mono">{row.bid_id}</span><span>{docTypeLabel(row.doc_type)}</span>
+                    <span className="page-ref">{pageRange(row.page_start, row.page_end)}</span>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                <Link to={sourceLink(row)} className="text-link source-action">
+                  Open passage <ArrowUpRight size={14} aria-hidden="true" />
+                </Link>
+              </header>
+              <div className="result-content">
+                {row.section && <p className="section-caption">{row.section}</p>}
+                <PassagePreview text={row.text} query={result.query} />
+                {row.score !== null && Number.isFinite(row.score) && (
+                  <small className="relevance">Relevance <span className="mono">{row.score.toFixed(3)}</span></small>
+                )}
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+      {!loading && !error && (!result || !result.results.length) && (
+        <section className="panel">
+          <EmptyState icon={<SearchIcon size={22} />} title={result ? 'No matching passages' : 'Search your bid library'}
+            action={!bids.length ? <Link to="/ingest" className="btn btn-primary btn-sm">Add documents</Link> : undefined}>
+            {result ? 'Try different terms, choose another search mode, or search across all bids.'
+              : health && !bids.length ? 'Index documents to make their contents searchable.'
+                : 'Start with a phrase, requirement, document name, or keyword.'}
+          </EmptyState>
+        </section>
+      )}
     </div>
   );
 }

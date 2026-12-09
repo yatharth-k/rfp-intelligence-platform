@@ -159,6 +159,11 @@ class Citation(BaseModel):
     file_name: str = Field(..., description="Source file name")
     page: int = Field(..., ge=1, description="Page number")
     text: Optional[str] = Field(None, description="Excerpt from the source")
+    chunk_id: str = ""
+    bid_id: str = ""
+    doc_type: str = ""
+    page_end: int | None = None
+    section: str | None = None
 
 
 class QAAnswer(BaseModel):
@@ -168,6 +173,7 @@ class QAAnswer(BaseModel):
     citations: List[Citation] = Field(
         default_factory=list, description="Supporting citations"
     )
+    degraded: bool = False
     per_bid: Optional[Dict[str, str]] = Field(
         None, description="Per-bid answers for comparison questions"
     )

@@ -37,6 +37,8 @@ class EmbeddingClient:
         self.batch_size = batch_size
         self.dim: int | None = None
         self._cache: dict[str, np.ndarray] = {}
+        self.api_calls = 0
+        self.cache_hits = 0
 
     def _make_cache_key(self, input_type: str, text: str) -> str:
         """Create cache key from model, input_type, and text."""
@@ -71,58 +73,38 @@ class EmbeddingClient:
         }
 
         try:
+            self.api_calls += 1
             response = httpx.post(self.embed_url, json=body, headers=headers,
                                   timeout=45)
             response.raise_for_status()
             data = response.json()
 
             # Parse response - NVIDIA returns {"data": [{"embedding": [...], "index": 0}, ...]}
-            embeddings = []
-            index_map = {}
-            for item in data.get("data", []):
-                emb = item["embedding"]
-                idx = item["index"]
-                embeddings.append(emb)
-                index_map[idx] = len(embeddings) - 1
-
-            # Check for errors in the response
-            if "error" in data:
-                raise RetrievalModelError(
-                    [i for i in range(len(texts))],
-                    f"API error: {data['error']}",
-                )
-
-            # Verify we got all requested embeddings
-            if len(embeddings) != len(texts):
-                missing = set(range(len(texts))) - set(index_map.keys())
-                raise RetrievalModelError(
-                    list(missing),
-                    f"Expected {len(texts)} embeddings, got {len(embeddings)}",
-                )
-
-            # Store dimension from first response
-            if self.dim is None:
-                self.dim = len(embeddings[0])
-
-            # Normalize all vectors
-            normalized = np.array([
-                self._normalize_vector(np.array(emb, dtype=np.float32))
-                for emb in embeddings
-            ])
-
-            return normalized
+            items = data.get("data", [])
+            by_index = {item["index"]: item["embedding"] for item in items}
+            if len(items) != len(texts) or set(by_index) != set(range(len(texts))):
+                raise RetrievalModelError(list(range(len(texts))), "Incomplete or duplicated embeddings.")
+            vectors = np.asarray([by_index[index] for index in range(len(texts))], dtype=np.float32)
+            if (vectors.ndim != 2 or not np.isfinite(vectors).all()
+                    or not (np.linalg.norm(vectors, axis=1) > 0).all()
+                    or (self.dim is not None and vectors.shape[1] != self.dim)):
+                raise RetrievalModelError(list(range(len(texts))), "Invalid embedding dimensions or values.")
+            self.dim = vectors.shape[1]
+            return np.asarray([self._normalize_vector(vector) for vector in vectors])
 
         except httpx.HTTPStatusError as e:
             if e.response.status_code in (413, 400):
                 # Batch too large - caller should halve batch size
                 raise RetrievalModelError(
                     list(range(len(texts))),
-                    f"HTTP {e.response.status_error}: Batch size issue",
+                    f"HTTP {e.response.status_code}: Embedding request rejected",
                 )
             raise RetrievalModelError(
                 list(range(len(texts))),
                 f"HTTP error: {e}",
             )
+        except RetrievalModelError:
+            raise
         except Exception as e:
             raise RetrievalModelError(
                 list(range(len(texts))),
@@ -137,6 +119,7 @@ class EmbeddingClient:
         """
         cache_key = self._make_cache_key("query", text)
         if cache_key in self._cache:
+            self.cache_hits += 1
             return self._cache[cache_key]
 
         # Single text in a batch of 1
@@ -150,63 +133,18 @@ class EmbeddingClient:
         Returns array of shape (n, dim) with L2-normalized vectors.
         Caches individual texts; only sends misses to API.
         """
-        # De-duplicate while preserving order and mapping back
-        seen: dict[str, int] = {}
-        unique_texts: list[str] = []
-        text_to_idx: list[int] = []
-
-        for i, text in enumerate(texts):
-            if text not in seen:
-                seen[text] = len(unique_texts)
-                unique_texts.append(text)
-                text_to_idx.append(i)
-            else:
-                # Duplicate - will be filled in from cache later
-                text_to_idx.append(-1)  # placeholder
-
-        # Check cache for each unique text
-        texts_to_send: list[str] = []
-        cache_results: dict[int, np.ndarray] = {}
-        uncached_indices: list[int] = []
-
-        for i, text in enumerate(unique_texts):
-            cache_key = self._make_cache_key("passage", text)
-            if cache_key in self._cache:
-                cache_results[i] = self._cache[cache_key]
-            else:
-                texts_to_send.append(text)
-                uncached_indices.append(i)
-
-        # Send uncached texts to API
-        if texts_to_send:
-            vectors = self._call_api(texts_to_send, "passage")
-            # Store in cache and map back
-            for i, text in enumerate(texts_to_send):
-                cache_key = self._make_cache_key("passage", text)
-                self._cache[cache_key] = vectors[i]
-
-        # Build full result array
-        result = np.empty((len(unique_texts), self.dim), dtype=np.float32)
-
-        # Fill in cached/API results
-        for i in range(len(unique_texts)):
-            if i in cache_results:
-                result[i] = cache_results[i]
-            else:
-                # Find the index in the API response
-                api_idx = uncached_indices.index(i)
-                result[i] = vectors[api_idx]
-
-        # Now map back to original order
-        full_result = np.empty((len(texts), self.dim), dtype=np.float32)
-        for i, orig_idx in enumerate(text_to_idx):
-            if orig_idx == -1:
-                # Duplicate - copy from first occurrence
-                full_result[i] = result[text_to_idx.index(i)]
-            else:
-                full_result[i] = result[i]
-
-        return full_result
+        if not texts:
+            return np.empty((0, self.dim or 0), dtype=np.float32)
+        keys = [self._make_cache_key("passage", text) for text in texts]
+        pending = {key: text for key, text in zip(keys, texts) if key not in self._cache}
+        self.cache_hits += len(texts) - len(pending)
+        batch_size = max(1, self.batch_size)
+        pending_items = list(pending.items())
+        for start in range(0, len(pending_items), batch_size):
+            batch = pending_items[start:start + batch_size]
+            vectors = self._call_api([text for _, text in batch], "passage")
+            self._cache.update((key, vector) for (key, _), vector in zip(batch, vectors, strict=True))
+        return np.asarray([self._cache[key] for key in keys], dtype=np.float32)
 
     def aembed_query(self, text: str) -> "Awaitable[np.ndarray]":
         """Async embedding of a single query text."""

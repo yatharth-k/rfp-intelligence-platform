@@ -6,6 +6,7 @@ import asyncio
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Any
 
 from core.errors import LLMGatewayError
@@ -111,6 +112,8 @@ class DiskCache:
     def __init__(self, path: str = "storage/cache.sqlite"):
         self.path = path
         import sqlite3
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path)
         self._conn.execute(
             """CREATE TABLE IF NOT EXISTS cache (

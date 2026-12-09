@@ -22,7 +22,7 @@ from schemas import (
 
 
 def parse_pdf(path: Path, cfg=None) -> ParsedDocument:
-    """Parse a PDF file into structured pages with blocks and tables.
+    r"""Parse a PDF file into structured pages with blocks and tables.
 
     Design from service 06 section 6.2:
     Per page with pdfplumber:
@@ -51,6 +51,7 @@ def parse_pdf(path: Path, cfg=None) -> ParsedDocument:
     pages_data = []
 
     with pdfplumber.open(path) as pdf:
+        title = _extract_title(pdf.pages[0]) if pdf.pages else None
         for page_idx, page in enumerate(pdf.pages, start=1):
             # 1. Find tables
             tables = _extract_tables(page)
@@ -83,8 +84,6 @@ def parse_pdf(path: Path, cfg=None) -> ParsedDocument:
     # Build the ParsedDocument
     # Determine doc_type from filename - simplified: first page analysis needed
     # For now, use a generic approach
-    title = _extract_title(pdf.pages[0]) if pdf.pages else None
-
     doc_type = _guess_doc_type(file_name)
 
     return ParsedDocument(

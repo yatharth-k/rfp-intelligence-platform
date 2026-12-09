@@ -51,11 +51,11 @@ def rrf_fuse(
     # Compute RRF scores
     rrf_scores: Dict[str, float] = {}
     for chunk_id in all_chunk_ids:
-        bm25_rank = bm25_rank.get(chunk_id, 0)
+        bm25_rank_val = bm25_rank.get(chunk_id, 0)
         vector_rank_val = vector_rank.get(chunk_id, 0)
 
         # RRF score: 1/(k + rank) for each method present
-        bm25_contribution = 1.0 / (k + bm25_rank) if bm25_rank > 0 else 0.0
+        bm25_contribution = 1.0 / (k + bm25_rank_val) if bm25_rank_val > 0 else 0.0
         vector_contribution = 1.0 / (k + vector_rank_val) if vector_rank_val > 0 else 0.0
 
         rrf_scores[chunk_id] = bm25_contribution + vector_contribution
@@ -63,8 +63,7 @@ def rrf_fuse(
     # Sort by RRF score descending
     sorted_chunks = sorted(
         all_chunk_ids,
-        key=lambda cid: rrf_scores.get(cid, 0),
-        reverse=True,
+        key=lambda cid: (-rrf_scores[cid], bm25_rank.get(cid, float("inf")), cid),
     )
 
     # Build result objects with metadata from both result sets

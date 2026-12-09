@@ -26,6 +26,7 @@ RERANK_URL = os.getenv("RERANK_URL", "https://ai.api.nvidia.com/v1/retrieval/nvi
 # Model configuration
 LLM_MODEL = os.getenv("LLM_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "nvidia/nemotron-3-embed-1b")
+EMBED_DIMENSION = int(os.getenv("EMBED_DIMENSION", "2048"))
 RERANK_MODEL = os.getenv("RERANK_MODEL", "nvidia/nemotron-3.5-rerank-8b")
 
 # Rate limits and performance
@@ -102,7 +103,7 @@ def get_model(model_type: str) -> str:
     override = override_map.get(model_type, "")
     if override:
         return override
-    return globals()[f"LLM_MODEL" if model_type != "embed" else "EMBED_MODEL" if model_type != "rerank" else "RERANK_MODEL"]
+    return {"embed": EMBED_MODEL, "rerank": RERANK_MODEL}.get(model_type, LLM_MODEL)
 
 
 # Path configuration
@@ -130,6 +131,7 @@ class Settings:
         self.RERANK_URL = RERANK_URL
         self.LLM_MODEL = LLM_MODEL
         self.EMBED_MODEL = EMBED_MODEL
+        self.EMBED_DIMENSION = EMBED_DIMENSION
         self.RERANK_MODEL = RERANK_MODEL
         self.MAX_RPM = MAX_RPM
         self.LLM_CONCURRENCY = LLM_CONCURRENCY

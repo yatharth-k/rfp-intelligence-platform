@@ -1,5 +1,7 @@
 """Unit tests for search layer (services 08-11)."""
 
+from pathlib import Path
+
 import pytest
 from search.chunker import chunk_document, estimate_tokens, make_context_prefix
 from search.keyword_store import KeywordStore, FTS5SearchError, FileRegistry

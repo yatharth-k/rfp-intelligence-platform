@@ -33,10 +33,10 @@ class TestCoreErrors:
         """Test error can be instantiated."""
         errors = [
             AuthError(),
-            ModelUnavailableError(),
+            ModelUnavailableError("test-model"),
             RateLimitError(),
             ProviderError(),
-            StructuredOutputError(),
+            StructuredOutputError("Invalid JSON"),
             BudgetExceededError(),
         ]
         for error in errors:
@@ -46,7 +46,7 @@ class TestCoreErrors:
 class TestCoreLlmGateway:
     """Test LLM gateway basic functionality."""
 
-    def test_complete_json_structure(self):
+    def test_complete_json_structure(self, monkeypatch):
         """Test complete_json with valid structured output."""
         # This tests the schema; actual LLM call would need API key
         from pydantic import BaseModel
@@ -55,6 +55,10 @@ class TestCoreLlmGateway:
             name: str
             value: int
 
+        from core import llm
+
+        monkeypatch.setattr(llm, "get_llm_key", lambda: "fixture-key")
+        monkeypatch.setattr(LLMGateway, "complete", lambda *_args, **_opts: LLMResult('{"name":"example","value":1}'))
         result = complete_json(
             prompt="Extract name and value",
             temperature=0,

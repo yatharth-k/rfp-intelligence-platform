@@ -1,259 +1,133 @@
-import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { HelpCircle, Loader2, Copy, Sparkles, AlertCircle } from 'lucide-react';
-import { Card, CardHeader, CardContent } from '../components/Card';
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowRight, ArrowUpRight, BookOpen, FileText, Send } from 'lucide-react';
+import { askQuestion, errorMessage } from '../api';
 import { Button } from '../components/Button';
-import { Input, Select, Textarea } from '../components/Input';
 import { PageHeader } from '../components/PageHeader';
-import { askQuestion, listBids } from '../api';
-import type { AskResponse, Bid } from '../types';
+import { useWorkspace } from '../components/Workspace';
+import { BidSelect, EmptyState, Notice, countLabel, pageRange, sourceLink } from '../components/WorkspaceUI';
+import type { AskResponse } from '../types';
 
-const SEARCH_MODES = [
-  { value: 'dense', label: 'Semantic' },
-  { value: 'bm25', label: 'Keyword' },
-  { value: 'hybrid', label: 'Hybrid' },
-  { value: 'hybrid_rerank', label: 'Hybrid + Rerank' },
-] as const;
-
-const SUGGESTED_QUESTIONS = [
-  'What is the bid submission deadline?',
-  'What are the bid bond requirements?',
-  'What changed in the addendum?',
-  'What are the evaluation criteria?',
-  'What is the contract duration?',
-  'What are the insurance requirements?',
-  'What is the delivery schedule?',
-  'What are the payment terms?',
+const suggestions = [
+  'What is the proposal submission deadline?',
+  'Which documents are required?',
+  'What are the warranty requirements?',
 ];
 
 export default function Ask() {
-  const [searchParams] = useSearchParams();
-
-  const [bidId, setBidId] = useState(searchParams.get('bid') || '');
+  const { bids, health, loading } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const bidId = params.get('bid') || (bids.length === 1 ? bids[0].bid_id : '');
   const [question, setQuestion] = useState('');
-  const [mode, setMode] = useState(searchParams.get('mode') || 'hybrid_rerank');
-  const [topK, setTopK] = useState(parseInt(searchParams.get('top_k') || '5', 10));
+  const [result, setResult] = useState<AskResponse | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const questionInput = useRef<HTMLTextAreaElement>(null);
 
-  const [bids, setBids] = useState<Bid[]>([]);
-  const [answer, setAnswer] = useState<AskResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [showSuggestions, setShowSuggestions] = useState(true);
+  useEffect(() => () => request.current?.abort(), []);
 
-  useEffect(() => {
-    let mounted = true;
-    listBids().then((res) => {
-      if (mounted) setBids(res.data.bids || []);
-    }).catch(console.error);
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const bid = searchParams.get('bid');
-    if (bid) setBidId(bid);
-  }, [searchParams.get('bid')]);
-
-  const handleAsk = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bidId) {
-      setError('Please select a bid');
-      return;
-    }
-    if (!question.trim()) {
-      setError('Please enter a question');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    setAnswer(null);
-    setShowSuggestions(false);
-
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!bidId || !question.trim() || busy) return;
+    request.current?.abort();
+    const pending = new AbortController();
+    request.current = pending;
+    setBusy(true);
+    setResult(null);
+    setError('');
     try {
-      const res = await askQuestion(bidId, question, topK, mode);
-      setAnswer(res.data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const { data } = await askQuestion(
+        bidId, question.trim(), 8, health?.capabilities.semantic ? 'hybrid' : 'bm25', pending.signal,
+      );
+      if (!pending.signal.aborted) setResult(data);
+    } catch (failure) {
+      if (!pending.signal.aborted) setError(errorMessage(failure));
     } finally {
-      setLoading(false);
+      if (!pending.signal.aborted) setBusy(false);
     }
-  };
-
-  const selectSuggestion = (q: string) => {
-    setQuestion(q);
-  };
-
-  if (bids.length === 0) {
-    return (
-      <div className="page">
-        <div className="page-header">
-          <h1>Ask Questions</h1>
-        </div>
-        <Card>
-          <CardContent className="empty-state">
-            <HelpCircle size={48} />
-            <p>No bids indexed yet</p>
-            <p className="hint">
-              Go to <strong>Ingest</strong> to upload and index documents first
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-    );
   }
 
   return (
     <div className="page">
-      <PageHeader
-        title="Ask Questions"
-        subtitle="Query your RFP documents using natural language"
-      />
+      <PageHeader title="Ask" subtitle="Ask a question about a bid and check the source passages." />
+      <div className="work-grid ask-grid">
+        <div className="research-column">
+          <form className="panel form-panel" onSubmit={(event) => void submit(event)} aria-busy={busy}>
+            <div className="section-heading"><h2>Ask about a bid</h2></div>
+            <div className="bid-id-field">
+              <BidSelect bids={bids} value={bidId} disabled={busy || loading} onChange={(bid) => {
+                setParams({ bid });
+                setResult(null);
+                setError('');
+              }} />
+            </div>
+            <label className="field">
+              <span>Question</span>
+              <textarea ref={questionInput} rows={3} value={question} maxLength={4000} required
+                placeholder="e.g. Did an addendum change the deadline?" onChange={(event) => setQuestion(event.target.value)} />
+            </label>
+            {error && <Notice tone="error">{error}</Notice>}
+            <div className="form-actions">
+              <Button type="submit" loading={busy} disabled={!bidId || !question.trim()}>
+                {!busy && <Send size={15} aria-hidden="true" />} {busy ? 'Reviewing sources…' : 'Ask question'}
+              </Button>
+              {busy && <span className="muted" role="status">Looking for supporting passages.</span>}
+            </div>
+          </form>
 
-      <div className="ask-layout">
-        <Card>
-          <CardHeader title="Ask a Question" />
-          <CardContent>
-            <form onSubmit={handleAsk} className="ask-form">
-              <Select
-                label="Select Bid"
-                value={bidId}
-                onChange={(e) => setBidId(e.target.value)}
-                options={bids.map((b) => ({ value: b.bid_id, label: `${b.bid_id} (${b.n_chunks ?? 0} chunks)` }))}
-                placeholder="Choose a bid to query"
-              />
-
-              <div className="question-input-wrapper">
-                <Textarea
-                  label="Your Question"
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  placeholder="e.g., What is the bid submission deadline?"
-                  rows={3}
-                />
+          {!busy && !result && !error && !loading && !bids.length && (
+            <section className="panel">
+              <EmptyState icon={<FileText size={22} />} title="Index a bid to ask questions"
+                action={<Link to="/ingest" className="btn btn-primary btn-sm">Add documents</Link>}>
+                Answers use passages from your indexed documents.
+              </EmptyState>
+            </section>
+          )}
+          {result && (
+            <section className="panel answer-panel" aria-labelledby="answer-title" aria-live="polite">
+              <header className="question-record">
+                <div><span>Question</span><p>{result.question}</p></div>
+                <span className="mono">{result.bid_id}</span>
+              </header>
+              <div className="answer-body">
+                <h2 id="answer-title">{result.not_found ? 'No supported answer found' : 'Answer'}</h2>
+                <p className="answer-text">{result.answer}</p>
+                {result.degraded && <Notice tone="warning">A provider was unavailable while answering this question.</Notice>}
               </div>
-
-              {showSuggestions && (
-                <div className="suggestions">
-                  <p className="suggestions-label">Suggested questions:</p>
-                  <div className="suggestion-chips">
-                    {SUGGESTED_QUESTIONS.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        className="suggestion-chip"
-                        onClick={() => selectSuggestion(q)}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="ask-options">
-                <Select
-                  label="Search Mode"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value)}
-                  options={SEARCH_MODES.map((m) => ({ value: m.value, label: m.label }))}
-                />
-                <Input
-                  type="number"
-                  label="Top K Results"
-                  value={topK}
-                  onChange={(e) =>
-                    setTopK(Math.max(1, Math.min(20, parseInt(e.target.value || '5', 10))))
-                  }
-                  min={1}
-                  max={20}
-                />
-              </div>
-
-              {error && (
-                <div className="alert alert-error">
-                  <AlertCircle size={18} />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              <div className="form-actions">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  loading={loading}
-                  disabled={loading || !bidId || !question.trim()}
-                >
-                  {loading && <Loader2 size={18} />}
-                  {loading ? 'Thinking...' : 'Ask Question'}
-                  {!loading && <Sparkles size={18} />}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="lg"
-                  onClick={() => {
-                    setQuestion('');
-                    setAnswer(null);
-                    setShowSuggestions(true);
-                  }}
-                >
-                  Clear
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-
-        {answer && (
-          <Card className="answer-card">
-            <CardHeader
-              title="Answer"
-              subtitle={`Confidence: ${(answer.confidence * 100).toFixed(0)}% • Type: ${answer.question_type}`}
-            />
-            <CardContent>
-              <div className="answer-content">
-                <p className="answer-text">{answer.answer}</p>
-              </div>
-
-              <div className="answer-meta">
-                <div className="confidence-bar">
-                  <div className="confidence-fill" style={{ width: `${answer.confidence * 100}%` }} />
-                </div>
-                <span className="confidence-label">
-                  {answer.confidence > 0.8 ? 'High' : answer.confidence > 0.5 ? 'Medium' : 'Low'} confidence
-                </span>
-              </div>
-
-              {answer.sources && answer.sources.length > 0 && (
+              {result.sources.length > 0 && (
                 <div className="sources">
-                  <h4>Sources ({answer.sources.length}):</h4>
-                  {answer.sources.map((src, i) => (
-                    <div key={i} className="source-item">
-                      <div className="source-header">
-                        <span className="source-rank">#{src.rank}</span>
-                        <span className="source-file">{src.file_name}</span>
-                        <span className="source-meta">
-                          p.{src.page_start}-{src.page_end} • {src.doc_type}
-                        </span>
-                      </div>
-                      <p className="source-text">{src.text}</p>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigator.clipboard.writeText(src.text)}
-                      >
-                        <Copy size={14} />
-                      </Button>
+                  <h3><BookOpen size={16} aria-hidden="true" /> {countLabel(result.sources.length, 'source')}</h3>
+                  {result.sources.map((source) => (
+                    <div className="citation" key={source.chunk_id}>
+                      <Link to={sourceLink(source)} className="citation-link">
+                        <FileText size={16} aria-hidden="true" />
+                        <span><strong>{source.file_name}</strong><small className="mono">{pageRange(source.page_start, source.page_end)}</small></span>
+                        <ArrowUpRight size={15} aria-hidden="true" />
+                      </Link>
+                      <blockquote>{source.text}</blockquote>
                     </div>
                   ))}
                 </div>
               )}
-            </CardContent>
-          </Card>
-        )}
+            </section>
+          )}
+        </div>
+
+        <aside className="panel aside-panel">
+          <h2>Try a question</h2>
+          <div className="suggestions">
+            {suggestions.map((suggestion) => (
+              <button type="button" key={suggestion} disabled={busy} onClick={() => {
+                setQuestion(suggestion);
+                questionInput.current?.focus();
+              }}>
+                {suggestion}<ArrowRight size={15} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </aside>
       </div>
     </div>
   );

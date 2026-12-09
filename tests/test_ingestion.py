@@ -2,6 +2,7 @@
 
 import pytest
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from core.cleaning import clean_document, _nfkc_normalize, _repair_hyphens, _repair_broken_lines, _normalize_whitespace
 from ingestion.detect import detect
@@ -38,13 +39,11 @@ class TestDetect:
 
     def test_detect_pdf(self):
         """Test PDF detection."""
-        result = detect(".pdf")
-        # Should recognize PDF extension
+        assert detect(Path("example.pdf")).file_kind == "pdf"
 
     def test_detect_html(self):
         """Test HTML detection."""
-        result = detect(".html")
-        # Should recognize HTML extension
+        assert detect(Path("example.html")).file_kind == "html"
 
     def test_detect_rfp_keywords(self):
         """Test RFP keyword detection in content."""
@@ -60,8 +59,9 @@ class TestIngestionReport:
         report = IngestionReport(
             bid_id="TestBid",
             files=[],
-            started_at=None,
-            finished_at=None,
+            started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc),
+            ok_count=0, partial_count=0, failed_count=0, skipped_count=0,
         )
         assert report.bid_id == "TestBid"
 

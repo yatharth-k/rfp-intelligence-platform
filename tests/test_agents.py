@@ -7,7 +7,7 @@ from agents.orchestrator import Orchestrator
 from agents.ingestion_agent import run_ingestion, _decide_proceed, IngestionResult
 from agents.retrieval_agent import RetrievalRequest, retrieve, retrieve_for_fields
 from agents.extraction import extract_group, run_extraction, GroupExtraction
-from agents.validator import validate_fields, _l1_checks, _normalize_text, BuildVerdict
+from agents.validator import validate_fields, _l1_checks, _normalize_text
 from agents.qa import (
     classify_question,
     resolve_bids,
@@ -137,7 +137,7 @@ class TestValidatorAgent:
         from agents.validator import _l1_checks
         # Basic import and structure test
         from agents.state import FieldResult
-        result = FieldResult(status="found", value="test")
+        result = FieldResult(field_name="example", status="found", value="test")
         checks = _l1_checks(result, {})
         assert checks is not None
 

@@ -368,6 +368,8 @@ class SourceRef(BaseModel):
     page_end: int = Field(..., ge=1, description="Ending page number")
     text: str = Field(..., description="Source text excerpt")
     score: float = Field(..., ge=0.0, le=1.0, description="Relevance score")
+    bid_id: str = ""
+    quote: str | None = None
 
 
 class FieldResult(BaseModel):

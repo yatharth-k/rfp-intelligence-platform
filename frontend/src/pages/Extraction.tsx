@@ -1,256 +1,167 @@
-import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Database, Loader2, AlertCircle, Search, ChevronDown, ChevronUp, Copy } from 'lucide-react';
-import { Card, CardHeader, CardContent } from '../components/Card';
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowUpRight, ChevronDown, ClipboardCopy, FileText, ScanText } from 'lucide-react';
+import { errorMessage, extractFields } from '../api';
 import { Button } from '../components/Button';
-import { Select } from '../components/Input';
 import { PageHeader } from '../components/PageHeader';
-import { extractFields, listBids } from '../api';
-import type { Bid, ExtractionResponse } from '../types';
+import { useToast } from '../components/Toast';
+import { useWorkspace } from '../components/Workspace';
+import { BidSelect, EmptyState, Notice, pageRange, sourceLink } from '../components/WorkspaceUI';
+import type { ExtractionResponse, FieldExtraction } from '../types';
+
+const statuses: Record<FieldExtraction['status'], { label: string; tone: string }> = {
+  found: { label: 'Confirmed', tone: 'success' },
+  partial: { label: 'Needs review', tone: 'warning' },
+  failed: { label: 'Failed', tone: 'danger' },
+  not_found: { label: 'Not found', tone: 'neutral' },
+};
+
+function title(field: string) {
+  const name = field.replaceAll('_', ' ');
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function displayValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (Array.isArray(value)) return value.map(displayValue).join(', ');
+  if (typeof value === 'object') return JSON.stringify(value, null, 2);
+  return String(value);
+}
 
 export default function Extraction() {
-  const [searchParams] = useSearchParams();
+  const { bids, loading, health } = useWorkspace();
+  const { addToast } = useToast();
+  const [params, setParams] = useSearchParams();
+  const bidId = params.get('bid') || (bids.length === 1 ? bids[0].bid_id : '');
+  const [result, setResult] = useState<ExtractionResponse | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [filter, setFilter] = useState('all');
+  const request = useRef<AbortController | null>(null);
 
-  const [bids, setBids] = useState<Bid[]>([]);
-  const [selectedBid, setSelectedBid] = useState(searchParams.get('bid') || '');
-  const [extraction, setExtraction] = useState<ExtractionResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [expandedFields, setExpandedFields] = useState<Record<string, boolean>>({});
+  useEffect(() => () => request.current?.abort(), []);
 
-  useEffect(() => {
-    let mounted = true;
-    listBids().then((res) => {
-      if (mounted) {
-        const bidList = res.data.bids || [];
-        setBids(bidList);
-        if (!selectedBid && bidList.length > 0) {
-          setSelectedBid(bidList[0].bid_id);
-        }
-      }
-    }).catch(console.error);
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const bid = searchParams.get('bid');
-    if (bid) setSelectedBid(bid);
-  }, [searchParams.get('bid')]);
-
-  const handleExtract = async () => {
-    if (!selectedBid) {
-      setError('Please select a bid');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    setExtraction(null);
-    setExpandedFields({});
-
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!bidId || busy) return;
+    const pending = new AbortController();
+    request.current?.abort();
+    request.current = pending;
+    setBusy(true);
+    setError('');
+    setResult(null);
+    setFilter('all');
     try {
-      const res = await extractFields(selectedBid);
-      setExtraction(res.data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const { data } = await extractFields(bidId, pending.signal);
+      if (!pending.signal.aborted) setResult(data);
+    } catch (failure) {
+      if (!pending.signal.aborted) setError(errorMessage(failure));
     } finally {
-      setLoading(false);
+      if (!pending.signal.aborted) setBusy(false);
     }
-  };
-
-  const toggleField = (fieldName: string) => {
-    setExpandedFields((prev) => ({ ...prev, [fieldName]: !prev[fieldName] }));
-  };
-
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-  };
-
-  const getStatusColor = (status: string | null | undefined) => {
-    if (status === 'found') return 'success';
-    if (status === 'not_found') return 'danger';
-    return 'warning';
-  };
-
-  const getStatusLabel = (status: string | null | undefined) => {
-    if (status === 'found') return 'Found';
-    if (status === 'not_found') return 'Not Found';
-    return 'Partial';
-  };
-
-  if (bids.length === 0) {
-    return (
-      <div className="page">
-        <div className="page-header">
-          <h1>Field Extraction</h1>
-        </div>
-        <Card>
-          <CardContent className="empty-state">
-            <Database size={48} />
-            <p>No bids indexed yet</p>
-            <p className="hint">
-              Go to <strong>Ingest</strong> to upload and index documents first
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-    );
   }
+
+  const fields = Object.entries(result?.fields || {});
+  const visible = fields.filter(([, field]) => filter === 'all' || field.status === filter
+    || (filter === 'partial' && field.status === 'failed'));
 
   return (
     <div className="page">
-      <PageHeader
-        title="Field Extraction"
-        subtitle="Extract structured fields from RFP documents"
-      />
+      <PageHeader title="Extraction" subtitle="Pull dates, terms, and other key facts from a bid and review their support." />
+      <form className="panel extraction-toolbar" onSubmit={(event) => void submit(event)} aria-busy={busy}>
+        <BidSelect bids={bids} value={bidId} disabled={busy || loading} onChange={(bid) => {
+          setParams({ bid });
+          setError('');
+          setResult(null);
+        }} />
+        <Button type="submit" loading={busy} disabled={!bidId}>
+          {!busy && <ScanText size={16} aria-hidden="true" />} {busy ? 'Extracting fields…' : 'Extract fields'}
+        </Button>
+      </form>
 
-      <Card className="bid-selector-card">
-        <CardHeader title="Select Bid" />
-        <CardContent>
-          <div className="extraction-controls">
-            <Select
-              value={selectedBid}
-              onChange={(e) => setSelectedBid(e.target.value)}
-              options={
-                bids.map((b) => ({
-                  value: b.bid_id,
-                  label: `${b.bid_id} (${b.n_files ?? 0} files, ${b.n_chunks ?? 0} chunks)`,
-                }))
-              }
-              placeholder="Choose a bid"
-            />
-            <Button
-              variant="primary"
-              size="lg"
-              loading={loading}
-              onClick={handleExtract}
-              disabled={loading || !selectedBid}
-            >
-              {loading && <Loader2 size={18} />}
-              {loading ? 'Extracting...' : 'Extract Fields'}
-              {!loading && <Search size={18} />}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {error && (
-        <div className="alert alert-error">
-          <AlertCircle size={18} />
-          <span>{error}</span>
-        </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {!error && health && !health.capabilities.extraction && (
+        <Notice>Field extraction requires a language model. Set <code>NVIDIA_LLM_KEY</code> or <code>NVIDIA_API_KEY</code> in the backend’s <code>.env</code> file and restart it.</Notice>
+      )}
+      {busy && <div className="panel center-status" role="status"><span className="loading-ring" /> Checking extracted values against their sources…</div>}
+      {!busy && !result && !error && (
+        <section className="panel">
+          <EmptyState icon={<ScanText size={22} />} title={bids.length ? 'Ready to extract' : 'No indexed bids'}
+            action={!loading && !bids.length ? <Link to="/ingest" className="btn btn-primary btn-sm">Add documents</Link> : undefined}>
+            {bids.length ? 'Select a bid to review its extracted fields and source passages.'
+              : 'Index the bid documents before extracting fields.'}
+          </EmptyState>
+        </section>
       )}
 
-      {extraction && (
-        <div className="extraction-results">
-          <Card>
-            <CardHeader
-              title="Extraction Results"
-              subtitle={`Status: ${extraction.status} • Passed: ${extraction.validation.passed} • Failed: ${extraction.validation.failed} • Not Found: ${extraction.validation.not_found}`}
-            />
-            <CardContent>
-              <div className="validation-summary">
-                <div className="validation-stat">
-                  <span className="stat-value success">{extraction.validation.passed}</span>
-                  <span className="stat-label">Passed</span>
-                </div>
-                <div className="validation-stat">
-                  <span className="stat-value warning">{extraction.validation.not_found}</span>
-                  <span className="stat-label">Not Found</span>
-                </div>
-                <div className="validation-stat">
-                  <span className="stat-value danger">{extraction.validation.failed}</span>
-                  <span className="stat-label">Failed</span>
-                </div>
-              </div>
-
-              {extraction.fields && Object.keys(extraction.fields).length > 0 && (
-                <div className="fields-list">
-                  {Object.entries(extraction.fields).map(([fieldName, field]) => (
-                    <div key={fieldName} className="field-item">
-                      <div
-                        className="field-header"
-                        onClick={() => toggleField(fieldName)}
-                      >
-                        <div className="field-info">
-                          <h4 className="field-name">{fieldName}</h4>
-                          <div className="field-meta">
-                            <span
-                              className={`field-status status-${getStatusColor(field.status)}`}
-                            >
-                              {getStatusLabel(field.status)}
-                            </span>
-                            <span className="field-confidence">
-                              Confidence: {(field.confidence * 100).toFixed(0)}%
-                            </span>
-                          </div>
-                        </div>
-                        <div className="field-actions">
-                          <span className="expand-icon">
-                            {expandedFields[fieldName] ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                          </span>
-                        </div>
+      {result && (
+        <section className="panel extraction-results" aria-label="Extracted fields">
+          <div className="panel-heading">
+            <div><h2>Extracted fields</h2><p className="mono">{result.bid_id}</p></div>
+            <Button variant="outline" size="sm" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
+                addToast({ title: 'Extraction copied', variant: 'success' });
+              } catch {
+                setError('The browser could not copy the extraction results.');
+              }
+            }}>
+              <ClipboardCopy size={15} aria-hidden="true" /> Copy JSON
+            </Button>
+          </div>
+          {result.status === 'partial' && (
+            <div className="panel-inset"><Notice tone="warning">Some fields could not be extracted. Review the status of each field.</Notice></div>
+          )}
+          <dl className="extraction-counts" aria-label="Extraction results by status">
+            <div><dt>Confirmed</dt><dd className="mono">{result.validation.passed}</dd></div>
+            <div><dt>Needs review</dt><dd className="mono">{result.validation.failed}</dd></div>
+            <div><dt>Not found</dt><dd className="mono">{result.validation.not_found}</dd></div>
+          </dl>
+          <div className="segmented filters" role="group" aria-label="Filter extracted fields">
+            {[['all', 'All fields'], ['found', 'Confirmed'], ['partial', 'Needs review'], ['not_found', 'Not found']].map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
+            ))}
+          </div>
+          {visible.length === 0 && <p className="center-status">No fields match this filter.</p>}
+          {visible.map(([name, field]) => (
+            <details className="extracted-field" key={name}>
+              <summary>
+                <strong>{title(name)}</strong>
+                <span className="value-preview">{displayValue(field.value)}</span>
+                <span className={'pill pill-' + statuses[field.status].tone}>{statuses[field.status].label}</span>
+                <ChevronDown size={16} className="disclosure-chevron" aria-hidden="true" />
+              </summary>
+              <div className="field-evidence">
+                {field.value !== null && field.value !== undefined && (
+                  <dl className="field-metadata">
+                    <div><dt>Extracted value</dt><dd className="field-value">{displayValue(field.value)}</dd></div>
+                    {Number.isFinite(field.confidence) && (
+                      <div><dt>Confidence</dt><dd className="mono">{Math.round(field.confidence * 100)}%</dd></div>
+                    )}
+                  </dl>
+                )}
+                {field.notes && <p className="review-notes">{field.notes}</p>}
+                {field.sources.length > 0 && (
+                  <div className="field-sources">
+                    <h3>Sources</h3>
+                    {field.sources.map((source) => (
+                      <div className="citation" key={source.chunk_id}>
+                        <Link className="citation-link" to={sourceLink(source)}>
+                          <FileText size={16} aria-hidden="true" />
+                          <span><strong>{source.file_name}</strong><small className="mono">{pageRange(source.page_start, source.page_end)}</small></span>
+                          <ArrowUpRight size={15} aria-hidden="true" />
+                        </Link>
+                        {source.quote && <blockquote>{source.quote}</blockquote>}
                       </div>
-
-                      {expandedFields[fieldName] && (
-                        <div className="field-details">
-                          <div className="field-value">
-                            <label>Value:</label>
-                            <div className="value-content">
-                              <pre>{JSON.stringify(field.value, null, 2)}</pre>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => copyToClipboard(JSON.stringify(field.value, null, 2))}
-                              >
-                                <Copy size={14} /> Copy JSON
-                              </Button>
-                            </div>
-                          </div>
-
-                          {field.sources && field.sources.length > 0 && (
-                            <div className="field-sources">
-                              <label>Sources ({field.sources.length}):</label>
-                              {field.sources.map((src, i) => (
-                                <div key={i} className="source-item">
-                                  <span className="source-ref">{src}</span>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => copyToClipboard(src)}
-                                  >
-                                    <Copy size={12} />
-                                  </Button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {field.notes && (
-                            <div className="field-notes">
-                              <label>Notes:</label>
-                              <p>{field.notes}</p>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {!extraction.fields || Object.keys(extraction.fields).length === 0 ? (
-                <div className="empty-state">
-                  <Database size={48} />
-                  <p>No fields extracted</p>
-                  <p className="hint">Check if documents contain the expected field types</p>
-                </div>
-              ) : null}
-            </CardContent>
-          </Card>
-        </div>
+                    ))}
+                  </div>
+                )}
+                {!field.notes && !field.sources.length && <p className="muted">No supporting passage was returned.</p>}
+              </div>
+            </details>
+          ))}
+        </section>
       )}
     </div>
   );

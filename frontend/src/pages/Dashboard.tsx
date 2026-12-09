@@ -1,342 +1,145 @@
-import { ComponentType, useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  FileText,
-  Database,
-  Search,
-  AlertCircle,
-  Plus,
-  LayoutList,
-  AlertTriangle,
-  LayoutDashboard,
-} from 'lucide-react';
-import { Card, CardHeader, CardContent } from '../components/Card';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, ArrowUpRight, FolderOpen, MessageSquareText, Plus, RefreshCw, ScanText, Search } from 'lucide-react';
 import { Button } from '../components/Button';
-import { Input } from '../components/Input';
-import { Table } from '../components/Table';
 import { PageHeader } from '../components/PageHeader';
-import { StatusBadge, type StatusVariant } from '../components/StatusBadge';
-import { listBids, ingestDocuments, indexDocuments } from '../api';
-import { useToast } from '../components/Toast';
-import type { Bid } from '../types';
+import { useWorkspace } from '../components/Workspace';
+import { BidStatus, EmptyState, Notice, bidLink, reindexLink } from '../components/WorkspaceUI';
 
-interface StatCard {
-  label: string;
-  value: number;
-  context?: string;
-  icon: ComponentType;
-  color: 'accent' | 'success' | 'warning' | 'danger';
-  href?: string;
-}
-
-type IndexingState = 'idle' | 'indexing' | 'done' | 'error';
+const actions = [
+  { to: '/search', icon: Search, title: 'Search documents', detail: 'Find clauses and requirements.' },
+  { to: '/ask', icon: MessageSquareText, title: 'Ask a question', detail: 'Review an answer with citations.' },
+  { to: '/extraction', icon: ScanText, title: 'Extract fields', detail: 'Review dates, terms, and other key facts.' },
+];
 
 export default function Dashboard() {
-  const navigate = useNavigate();
-  const { addToast } = useToast();
-  const [bids, setBids] = useState<Bid[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [indexing, setIndexing] = useState<Record<string, IndexingState>>({});
-  const [confirmingBid, setConfirmingBid] = useState<string | null>(null);
-  const [tableFilter, setTableFilter] = useState('');
-
-  useEffect(() => {
-    fetchBids();
-  }, []);
-
-  const fetchBids = useCallback(async () => {
-    try {
-      setLoading(true);
-      const res = await listBids();
-      setBids(res.data.bids || []);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  const handleIngestAndIndex = async (bidId: string) => {
-    setIndexing((prev) => ({ ...prev, [bidId]: 'indexing' }));
-    try {
-      await ingestDocuments(bidId, `data/${bidId}`);
-      const indexRes = await indexDocuments(bidId);
-      await fetchBids();
-      addToast({
-        title: 'Re-index complete',
-        description: `Indexed ${indexRes.data.chunks_added ?? 0} chunks for ${bidId}`,
-        variant: 'success',
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      addToast({ title: 'Re-index failed', description: msg, variant: 'destructive' });
-      setIndexing((prev) => ({ ...prev, [bidId]: 'error' }));
-    } finally {
-      setIndexing((prev) => ({ ...prev, [bidId]: 'idle' }));
-      setConfirmingBid(null);
-    }
-  };
-
-  const handleReIndex = (bidId: string) => {
-    setConfirmingBid(bidId);
-  };
-
-  const cancelReIndex = () => setConfirmingBid(null);
-
-  const statCards: StatCard[] = [
-    {
-      label: 'Total Bids',
-      value: bids.length,
-      icon: LayoutDashboard,
-      color: 'accent',
-    },
-    {
-      label: 'Indexed Bids',
-      value: bids.filter((b) => (b.n_chunks ?? 0) > 0).length,
-      context: `of ${bids.length} bid${bids.length !== 1 ? 's' : ''}`,
-      icon: Database,
-      color: 'success',
-      href: '/documents',
-    },
-    {
-      label: 'Total Chunks',
-      value: bids.reduce((sum, b) => sum + (b.n_chunks ?? 0), 0),
-      icon: Search,
-      color: 'warning',
-    },
-    {
-      label: 'Total Files',
-      value: bids.reduce((sum, b) => sum + (b.n_files ?? 0), 0),
-      icon: FileText,
-      color: 'danger',
-    },
+  const { bids, health, loading, error, refresh } = useWorkspace();
+  const [filter, setFilter] = useState('');
+  const totals = bids.reduce(
+    (total, bid) => ({
+      files: total.files + bid.n_files,
+      passages: total.passages + bid.n_chunks,
+      review: total.review + Number(bid.status === 'needs_reindex'),
+    }), { files: 0, passages: 0, review: 0 },
+  );
+  const matches = bids.filter((bid) => bid.bid_id.toLowerCase().includes(filter.trim().toLowerCase()));
+  const metrics = [
+    { label: 'Indexed bids', value: bids.length },
+    { label: 'Documents', value: totals.files },
+    { label: 'Searchable passages', value: totals.passages },
+    { label: 'Refresh needed', value: totals.review, needsReview: totals.review > 0 },
   ];
 
-  // Anomaly detection: bids with files but disproportionately few chunks
-  const anomalies = bids.filter(
-    (b) => (b.n_files ?? 0) > 0 && (b.n_chunks ?? 0) > 0 && (b.n_chunks ?? 0) < (b.n_files ?? 0),
-  );
-
-  const filteredBids = bids.filter((b) =>
-    b.bid_id.toLowerCase().includes(tableFilter.toLowerCase()),
-  );
-
-  const statusVariant = (status: string | null | undefined): StatusVariant => {
-    switch (status) {
-      case 'indexed':
-        return 'indexed';
-      case 'processing':
-        return 'processing';
-      case 'failed':
-        return 'failed';
-      case 'partial':
-        return 'partial';
-      default:
-        return 'not_indexed';
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="page">
-        <div className="page-header">
-          <h1>Dashboard</h1>
-        </div>
-        <div className="loading">Loading bids…</div>
-      </div>
-    );
-  }
-
   return (
-    <div className="page">
-      <PageHeader
-        title="Dashboard"
-        subtitle="Overview of your RFP bids and indexing status."
-      />
+    <div className="page dashboard">
+      <PageHeader title="Dashboard" subtitle="Monitor your bid library and pick up your research." />
 
-      {error && (
-        <div className="alert alert-error">
-          <AlertCircle size={20} />
-          <span>Failed to load bids: {error}</span>
-          <Button variant="ghost" size="sm" onClick={fetchBids}>
-            Retry
-          </Button>
-        </div>
-      )}
-
-      {anomalies.length > 0 && (
-        <div className="anomaly-alert">
-          <AlertTriangle size={20} />
-          <div className="anomaly-alert-body">
-            <div className="anomaly-alert-title">Indexing anomalies detected</div>
-            <div className="anomaly-alert-desc">
-              Some bids have files but fewer chunks than expected — re-index them to complete indexing.
-            </div>
-            <div className="anomaly-alert-bids">
-              {anomalies.map((b) => (
-                <span key={b.bid_id} className="anomaly-alert-bid">
-                  {b.bid_id}
-                  <span className="anomaly-alert-counts">({b.n_files} files • {b.n_chunks} chunks)</span>
-                </span>
-              ))}
-            </div>
+      <section className="welcome panel" aria-labelledby="welcome-title">
+        <div className="welcome-content">
+          <h2 id="welcome-title">Your bid intelligence, in one place.</h2>
+          <p>Index bid documents, discover requirements, and verify answers against original source passages.</p>
+          <div className="welcome-actions">
+            <Link to="/ingest" className="btn btn-primary btn-md"><Plus size={16} aria-hidden="true" /> Upload new bid</Link>
+            <Link to="/search" className="btn btn-outline btn-md"><Search size={16} aria-hidden="true" /> Search documents</Link>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={indexing[anomalies[0].bid_id] === 'indexing'}
-            onClick={() => handleReIndex(anomalies[0].bid_id)}
-          >
-            {indexing[anomalies[0].bid_id] === 'indexing' ? 'Re-indexing…' : 'Re-index'}
-          </Button>
         </div>
-      )}
+        {health && (
+          <div className="research-access">
+            <h3>Research access</h3>
+            <dl>
+              <div><dt>Semantic search</dt><dd>{health.capabilities.semantic ? 'Configured' : 'Setup required'}</dd></div>
+              <div><dt>Field extraction</dt><dd>{health.capabilities.extraction ? 'Configured' : 'Setup required'}</dd></div>
+            </dl>
+          </div>
+        )}
+      </section>
 
-      <div className="stats-grid">
-        {statCards.map((stat, i) => (
-          <Card
-            key={i}
-            className="metric-card"
-            onClick={stat.href ? () => navigate(stat.href as string) : undefined}
-            style={{ cursor: stat.href ? 'pointer' : 'default' }}
-          >
-            <CardContent className="metric-card-content">
-              <div className="metric-card-row">
-                <div className="metric-info">
-                  <p className="metric-label">{stat.label}</p>
-                  <p className="metric-value">{stat.value}</p>
-                  {stat.context && <span className="metric-context">{stat.context}</span>}
-                </div>
-                <div className={`metric-icon metric-icon-${stat.color}`}>
-                  {(() => {
-                    const Icon = stat.icon as ComponentType<{ size?: number }>;
-                    return <Icon size={20} />;
-                  })()}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+      <dl className="stats-strip" aria-label="Bid library totals" aria-busy={loading}>
+        {metrics.map(({ label, value, needsReview }) => (
+          <div key={label} className={needsReview ? 'stat-item stat-review' : 'stat-item'}>
+            <dt>{label}</dt>
+            <dd className="metric-value">{(loading || error) && !bids.length ? '—' : value.toLocaleString()}</dd>
+          </div>
         ))}
+      </dl>
+
+      <div className="dashboard-grid">
+        <section className="panel bid-library" aria-labelledby="library-title">
+          <div className="panel-heading library-heading">
+            <div><h2 id="library-title">Bid library</h2><p>Browse indexed bids and their documents.</p></div>
+            <div className="library-controls">
+              <label className="search-field compact-search">
+                <Search size={16} aria-hidden="true" />
+                <input aria-label="Filter bids" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Search bids" />
+              </label>
+              <button className="icon-button bordered" type="button" aria-label="Refresh bid library" disabled={loading} onClick={() => void refresh()}>
+                <RefreshCw size={16} className={loading ? 'spin' : undefined} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          {error && <div className="panel-inset"><Notice tone="error">{error}</Notice></div>}
+          {matches.length > 0 && (
+            <div className="table-scroll" tabIndex={0} role="region" aria-label="Indexed bids table">
+              <table className="data-table bids-table">
+                <thead>
+                  <tr><th scope="col">Bid name</th><th scope="col" className="numeric">Documents</th>
+                    <th scope="col" className="numeric">Passages</th><th scope="col">Index status</th>
+                    <th scope="col" className="row-actions">Actions</th></tr>
+                </thead>
+                <tbody>
+                  {matches.map((bid) => (
+                    <tr key={bid.bid_id}>
+                      <th scope="row"><Link to={bidLink('/documents', bid.bid_id)} className="bid-name mono">{bid.bid_id}</Link></th>
+                      <td className="numeric mono">{bid.n_files.toLocaleString()}</td>
+                      <td className="numeric mono">{bid.n_chunks.toLocaleString()}</td>
+                      <td><BidStatus status={bid.status} /></td>
+                      <td>
+                        <div className="row-actions">
+                          <Link to={reindexLink(bid.bid_id)} className="icon-button" aria-label={'Reindex ' + bid.bid_id} title={'Reindex ' + bid.bid_id}>
+                            <RefreshCw size={15} aria-hidden="true" />
+                          </Link>
+                          <Link to={bidLink('/documents', bid.bid_id)} className="icon-button" aria-label={'Open ' + bid.bid_id + ' documents'}
+                            title={'Open ' + bid.bid_id + ' documents'}>
+                            <ArrowUpRight size={16} aria-hidden="true" />
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {loading && !bids.length && <p className="center-status" role="status"><span className="loading-ring" /> Loading bids…</p>}
+          {!loading && !error && !bids.length && (
+            <EmptyState icon={<FolderOpen size={21} />} title="Your bid library is empty"
+              action={<Link to="/ingest" className="btn btn-primary btn-sm">Add documents <ArrowRight size={15} /></Link>}>
+              Upload an RFP or index an existing bid folder.
+            </EmptyState>
+          )}
+          {!loading && bids.length > 0 && !matches.length && (
+            <EmptyState icon={<Search size={21} />} title="No bids match that search"
+              action={<Button variant="outline" size="sm" onClick={() => setFilter('')}>Clear search</Button>}>
+              Try entering a different bid name.
+            </EmptyState>
+          )}
+        </section>
+
+        <section className="panel research-panel" aria-labelledby="research-title">
+          <div className="panel-heading"><div><h2 id="research-title">Research tools</h2><p>Work with your indexed documents.</p></div></div>
+          <ul className="quick-actions">
+            {actions.map(({ to, icon: Icon, title, detail }) => (
+              <li key={to}>
+                <Link to={to} className="quick-action">
+                  <Icon size={18} strokeWidth={1.65} aria-hidden="true" />
+                  <span><strong>{title}</strong><small>{detail}</small></span>
+                  <ArrowRight size={15} className="quick-arrow" aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
-
-      <Card className="quick-actions-card">
-        <CardHeader title="Quick actions" />
-        <CardContent>
-          <div className="quick-actions">
-            <Button variant="primary" size="sm" onClick={() => navigate('/ingest')}>
-              <Plus size={16} /> Upload New Bid
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => navigate('/ask')}>
-              <Search size={16} /> Ask a Question
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => navigate('/search')}>
-              <LayoutList size={16} /> Browse Documents
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card className="bids-table-card">
-        <CardHeader
-          title="Bids"
-          subtitle={`${filteredBids.length} bid${filteredBids.length !== 1 ? 's' : ''} found`}
-        />
-        <CardContent>
-          <div className="table-toolbar">
-            <Search size={16} className="toolbar-search-icon" />
-            <Input
-              placeholder="Search bids…"
-              value={tableFilter}
-              onChange={(e) => setTableFilter(e.target.value)}
-              className="table-filter"
-            />
-          </div>
-          <Table
-            columns={[
-              { key: 'bid_id', header: 'Bid ID', width: '200px' },
-              { key: 'n_files', header: 'Files', width: '100px', align: 'right' },
-              { key: 'n_chunks', header: 'Chunks', width: '100px', align: 'right' },
-              {
-                key: 'status',
-                header: 'Status',
-                width: '150px',
-                align: 'center',
-                render: (val) => (
-                  <StatusBadge
-                    variant={statusVariant(val as string | null | undefined)}
-                    size="sm"
-                  />
-                ),
-              },
-              {
-                key: 'actions',
-                header: 'Actions',
-                width: '240px',
-                align: 'center',
-                render: (_val, row) => {
-                  const bidId = row.bid_id as string;
-                  const isIndexing = indexing[bidId] === 'indexing';
-                  return (
-                    <div className="action-buttons">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigate(`/documents?bid=${bidId}`)}
-                      >
-                        View
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        loading={isIndexing}
-                        disabled={isIndexing || confirmingBid !== null}
-                        onClick={() => handleReIndex(bidId)}
-                      >
-                        Re-index
-                      </Button>
-                    </div>
-                  );
-                },
-              },
-            ]}
-            data={filteredBids}
-            loading={loading}
-            emptyMessage="No bids indexed yet. Go to Ingest to add documents."
-            keyExtractor={(row) => row.bid_id as string}
-          />
-        </CardContent>
-      </Card>
-
-      {confirmingBid && (
-        <div className="confirm-overlay" onClick={cancelReIndex}>
-          <div className="confirm-dialog" onClick={(e) => e.stopPropagation()}>
-            <Card>
-              <CardHeader
-                title="Confirm re-index"
-                subtitle={`Re-process and re-embed documents for "${confirmingBid}"?`}
-              />
-              <CardContent>
-                <div className="confirm-actions">
-                  <Button variant="ghost" size="sm" onClick={cancelReIndex}>
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    loading={indexing[confirmingBid] === 'indexing'}
-                    disabled={indexing[confirmingBid] === 'indexing'}
-                    onClick={() => handleIngestAndIndex(confirmingBid)}
-                  >
-                    Re-index now
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
